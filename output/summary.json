@@ -1,0 +1,31 @@
+{
+  "drug": {
+    "mentions": 3920,
+    "labels": 1203,
+    "ingredients": 804,
+    "ingredients_with_registry_id": 633
+  },
+  "disease": {
+    "mentions": 890,
+    "labels": 267,
+    "labels_with_ontology_id": 257,
+    "families": 127
+  },
+  "overrides_applied": 54,
+  "review_queue_items": 55,
+  "llm": {
+    "calls": 0,
+    "cached_items": 2990,
+    "new_items": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "reasoning_tokens": 0,
+    "by_task": {},
+    "reference_cost_usd_new_calls": 0.0
+  },
+  "registry": {
+    "cache_hits": 16432,
+    "requests": 0
+  },
+  "finished_at": "2026-11-30T18:24:42.869702+00:00"
+}

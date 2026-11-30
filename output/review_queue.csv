@@ -1,0 +1,56 @@
+entity,item_key,label,reason,detail
+drug,dc_748253d665,"1,2-dihydroxyvitamin D3",no registry match for a groundable agent,"kind=small_molecule; searched ['1,2-dihydroxyvitamin D3', '1,2-dihydroxy vitamin D3', 'VD3']"
+drug,dc_17aa8049d4,FDA-approved orally administered small molecule drugs,no registry match for a groundable agent,"kind=small_molecule; searched ['FDA-approved orally administered small molecule drugs', '152 FDA-approved drugs']"
+drug,dc_02fb889e50,F12 nanobody,no registry match for a groundable agent,"kind=antibody; searched ['F12 nanobody', 'F12', 'Alexa Fluor-647 F12']"
+drug,dc_87824ad566,R2 nanobody,no registry match for a groundable agent,"kind=antibody; searched ['R2 nanobody', 'R2', 'Alexa Fluor-488 R2', 'Alexa Fluor-647 R2']"
+drug,dc_2fb0205000,H7 nanobody,no registry match for a groundable agent,"kind=antibody; searched ['H7 nanobody', 'H7', 'Alexa Fluor-647 H7']"
+drug,dc_00e40243ec,LM609,no registry match for a groundable agent,"kind=antibody; searched ['LM609', 'anti-αvβ3 antibody', 'anti-integrin αvβ3 antibody']"
+drug,dc_0eb3d15bab,MEM-189,no registry match for a groundable agent,"kind=antibody; searched ['MEM-189', 'anti-transferrin receptor antibody', 'anti-TfR antibody']"
+drug,dc_26cf33a200,5G9,no registry match for a groundable agent,"kind=antibody; searched ['5G9', 'anti-TF antibody', 'anti-tissue factor antibody']"
+drug,dc_bdfeb99f4d,PDGFR inhibitor,no registry match for a groundable agent,"kind=small_molecule; searched ['PDGFR inhibitor', 'platelet-derived growth factor receptor inhibitor']"
+drug,dc_c0c248675f,AZ1,no registry match for a groundable agent,kind=small_molecule; searched ['AZ1']
+drug,dc_ff3e48ba22,cardiotoxin,no registry match for a groundable agent,"kind=protein; searched ['cardiotoxin', 'CTX']"
+drug,dc_2a0b02aa7f,cis-stilbene glycoside,no registry match for a groundable agent,"kind=small_molecule; searched ['cis-stilbene glycoside', 'cis-SG']"
+drug,dc_21e357386d,D1 peptide,no registry match for a groundable agent,"kind=peptide; searched ['D1 peptide', 'D1']"
+drug,dc_0dededccd0,DPKGKQQAIHVAPSF,no registry match for a groundable agent,"kind=peptide; searched ['DPKGKQQAIHVAPSF', 'peptide #1']"
+drug,dc_4414e730dc,IGIGPSGAS,no registry match for a groundable agent,"kind=peptide; searched ['IGIGPSGAS', 'peptide #5']"
+drug,dc_7fdd2374b4,QIGFIW,no registry match for a groundable agent,"kind=peptide; searched ['QIGFIW', 'peptide #8']"
+drug,dc_05f508d7d7,QIGFIQ,no registry match for a groundable agent,"kind=peptide; searched ['QIGFIQ', 'QIGFIQ (W6Q)', 'W6Q']"
+drug,dc_0a9515275f,ESK1-like T-cell bispecific antibody,no registry match for a groundable agent,"kind=antibody; searched ['ESK1-like T-cell bispecific antibody', 'ESK1-like TCB', 'TCB']"
+drug,dc_0a962cf079,transforming growth factor beta,no registry match for a groundable agent,"kind=protein; searched ['transforming growth factor beta', 'TGFβ', 'TGF-beta']"
+drug,dc_e6d405e28a,Ang2/D1 peptide,no registry match for a groundable agent,"kind=peptide; searched ['Ang2/D1 peptide', 'Ang2/D1']"
+drug,dc_427e78266e,GW4046,no registry match for a groundable agent,kind=small_molecule; searched ['GW4046']
+drug,dc_6ec53f0613,streptavidin,no registry match for a groundable agent,"kind=protein; searched ['streptavidin', 'SA-FAM', 'fluorescein-labeled streptavidin']"
+drug,dc_d1c648e037,hTfRMAb-1,no registry match for a groundable agent,"kind=antibody; searched ['hTfRMAb-1', 'human transferrin receptor monoclonal antibody 1', 'anti-TfR1 antibody']"
+drug,dc_4464d50dff,hTfRMAb-2,no registry match for a groundable agent,"kind=antibody; searched ['hTfRMAb-2', 'human transferrin receptor monoclonal antibody 2', 'anti-TfR1 antibody']"
+drug,dc_b214104e09,hTfRMAb-3,no registry match for a groundable agent,"kind=antibody; searched ['hTfRMAb-3', 'human transferrin receptor monoclonal antibody 3', 'anti-TfR1 antibody']"
+drug,dc_8daae64e3d,ITC-TCB,no registry match for a groundable agent,"kind=antibody; searched ['ITC-TCB', 'isotype control TCB']"
+drug,dc_8f819b1668,8D3,no registry match for a groundable agent,"kind=antibody; searched ['8D3', 'mouse TfR1 antibody 8D3', 'anti-TfR1 antibody']"
+drug,dc_78f4cade10,neuraminidase,no registry match for a groundable agent,"kind=protein; searched ['neuraminidase', 'sialidase']"
+drug,dc_682648ab93,isotype IgG1 control antibody,no registry match for a groundable agent,"kind=antibody; searched ['isotype IgG1 control antibody', 'non-specific IgG1 antibody', 'IgG1 isotype control']"
+drug,dc_6d13bf251a,NYX-1492,no registry match for a groundable agent,kind=small_molecule; searched ['NYX-1492']
+drug,dc_58eab27b47,platelet-derived growth factor,no registry match for a groundable agent,"kind=protein; searched ['platelet-derived growth factor', 'PDGF']"
+drug,dc_4994b265b3,relaxin,no registry match for a groundable agent,kind=protein; searched ['relaxin']
+drug,dc_d48155143b,ricin A chain,no registry match for a groundable agent,"kind=protein; searched ['ricin A chain', 'RTA']"
+drug,dc_eef67d4de8,scrambled Angiopep-2,no registry match for a groundable agent,kind=peptide; searched ['scrambled Angiopep-2']
+drug,dc_fd47d05e74,SLS peptide,no registry match for a groundable agent,kind=peptide; searched ['SLS peptide']
+drug,dc_9fae228a8f,TAT peptide,no registry match for a groundable agent,"kind=peptide; searched ['TAT peptide', 'TAT']"
+drug,dc_87135053ce,TEV-53408,no registry match for a groundable agent,"kind=antibody; searched ['TEV-53408', 'anti-IL-15 monoclonal antibody', 'anti-IL-15 antibody']"
+drug,dc_7a457892f1,TfR-FcSilent,no registry match for a groundable agent,kind=protein; searched ['TfR-FcSilent']
+drug,dc_dfae38544f,TfR-FcWT,no registry match for a groundable agent,kind=protein; searched ['TfR-FcWT']
+drug,dc_cedf118d2b,2G7,no registry match for a groundable agent,"kind=antibody; searched ['2G7', 'TGF-β neutralizing antibody', 'anti-TGF-β antibody']"
+drug,dc_c141ee28b6,transforming growth factor beta 1 binding peptide,no registry match for a groundable agent,"kind=peptide; searched ['transforming growth factor beta 1 binding peptide', 'TGFβ1 binding peptide', 'TGFβ1 inhibitor']"
+drug,dc_310d4766ea,TIB115,no registry match for a groundable agent,"kind=antibody; searched ['TIB115', 'IgG control']"
+drug,dc_d38fc0fbe7,PKCδ inhibitor,no registry match for a groundable agent,"kind=small_molecule; searched ['PKCδ inhibitor', 'PKCδ-i']"
+drug,dc_d346129baa,anti-transforming growth factor beta antibody,no registry match for a groundable agent,"kind=antibody; searched ['anti-transforming growth factor beta antibody', 'TGFβ blocking antibody', 'anti-TGFβ antibody']"
+drug,dc_966450919b,VRP-034,no registry match for a groundable agent,kind=small_molecule; searched ['VRP-034']
+disease,ds_f5ea861234,corneal epithelial injury,no ontology match,induced_injury; corneal epithelial injury
+disease,ds_5c9f53c34a,glutamatergic hyperactivity,no ontology match,pathological_process; glutamatergic hyperactivity
+disease,ds_4910a73823,leaky gut syndrome,no ontology match,pathological_process; intestinal barrier dysfunction
+disease,ds_3053db75a3,microvascular inflammation,low-confidence ontology match,GO:0006954 inflammatory response
+disease,ds_f81eb0e878,neurological stress,no ontology match,pathological_process; stress
+disease,ds_40f5283207,nitrosative stress,no ontology match,pathological_process; nitrosative stress
+disease,ds_f2addc770c,opioid-induced tolerance,no ontology match,pathological_process; opioid tolerance
+disease,ds_17324f748d,Staphylococcus aureus bacteremia (SAB),no ontology match,disease; Staphylococcus aureus bacteremia
+disease,ds_09601222cc,Statin associated musculoskeletal symptoms (SAMS),no ontology match,induced_injury; statin-associated musculoskeletal symptoms
+disease,ds_0b3bdd4d92,steatohepatitis,no ontology match,disease; steatohepatitis

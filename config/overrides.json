@@ -1,0 +1,465 @@
+{
+ "description": "Reviewed corrections applied after registry grounding, copied from the organ-chip project (drug and disease entries only). 'overrides' match a raw label (or one of its variants) by trivial-variant key and replace the listed crosswalk fields; 'disease_family_merges' re-label every disease row of one family (optionally restricted to a condition type). Registry IDs and the original GPT decisions stay in the crosswalk and decision files; each changed row records the reason in its 'override' column. 'drug_decisions' replace the GPT identity decision of one drug component (matched by its standard name) with a reviewed registry ID; they are applied before enrichment, so RxNorm, ChEMBL and ATC follow the reviewed ID. 'drug_parse_overrides' correct the GPT parse of one label (matched by label) before components are merged, for agents the parse wrongly merged (e.g. a single enantiomer parsed as the racemic drug). 'ingredient_class_overrides' set the analysis class of one active ingredient (matched by its name). All entries were reviewed for the organ-on-chip corpus; for a new corpus, entries whose label is absent are reported as 'label not found' and do nothing.",
+ "reviewed_by": "Claude (Opus 5.5) review of step 08 outputs, 2026-10-02; drug_decisions: Claude (Opus 5.5) review of drug components without an ID, 2026-10-23; cell material and readout component overrides: Claude (Opus 5.5) review of labels outside the entity, 2026-10-27; ingredient classes: Claude (Opus 5.5) review of the research tool compound class, 2026-10-28; condition family clean-up: user decisions on Claude (Opus 5.5) audit, 2026-10-28",
+ "drug_parse_overrides": [
+  {
+   "label": "R-naproxen",
+   "component": "naproxen",
+   "set": {
+    "standard_name": "R-naproxen",
+    "form_qualifier": null,
+    "search_names": [
+     "R-naproxen",
+     "(R)-naproxen"
+    ]
+   },
+   "reason": "The parse removed 'R-' as an isomer qualifier and merged R-naproxen into naproxen; the paper compares R- and S-naproxen, and single enantiomers keep their own ID."
+  }
+ ],
+ "drug_decisions": [
+  {
+   "standard_name": "prednisone",
+   "chosen_id": "CID:91438",
+   "match": "exact",
+   "rename": "prednisone acetate",
+   "reason": "Label is prednisone acetate, which PubChem lists as its own compound (CID 91438); esters keep their own ID (as dexamethasone phosphate), so it is not merged into prednisone."
+  },
+  {
+   "standard_name": "ketorolac",
+   "chosen_id": "CID:181818",
+   "match": "exact",
+   "rename": "R-ketorolac",
+   "reason": "Label is R-ketorolac; PubChem CID 181818 is (1R)-ketorolac. Single enantiomers keep their own ID (as levofloxacin), so it is not merged into racemic ketorolac."
+  },
+  {
+   "standard_name": "GSK429286",
+   "chosen_id": "CID:11373846",
+   "match": "exact",
+   "reason": "GSK429286A (ROCK inhibitor) is the only PubChem hit for GSK429286; the A suffix is the vendor form of the same compound."
+  },
+  {
+   "standard_name": "hyaluronidase",
+   "chosen_id": "RXCUI:5464",
+   "match": "exact",
+   "reason": "HA-ase is hyaluronidase, an RxNorm ingredient; GPT rejected it only because proteins usually map to HGNC, and the enzyme has no single human gene."
+  },
+  {
+   "standard_name": "Triton X-100",
+   "chosen_id": "CID:5590",
+   "match": "exact",
+   "reason": "PubChem CID 5590 is Triton X 100 (octylphenol ethoxylate); a defined detergent, not an undefined mixture."
+  },
+  {
+   "standard_name": "oxidized low-density lipoprotein",
+   "chosen_id": "CHEBI:60151",
+   "match": "exact",
+   "reason": "ChEBI 'oxidised LDL' lists oxLDL and oxidized low-density lipoprotein as synonyms."
+  },
+  {
+   "standard_name": "electronegative low-density lipoprotein",
+   "chosen_id": "CHEBI:192800",
+   "match": "exact",
+   "reason": "ChEBI 'electronegative low-density lipoprotein' (synonym electronegative LDL) is the exact name."
+  },
+  {
+   "standard_name": "eLDL",
+   "chosen_id": "CHEBI:192800",
+   "match": "exact",
+   "label": "electronegative low-density lipoprotein",
+   "rename": "electronegative low-density lipoprotein",
+   "reason": "Same agent as the 'electronegative low-density lipoprotein' component (eLDL in the same lovastatin/NF157 study); merged under ChEBI 192800."
+  },
+  {
+   "standard_name": "Bay K8644",
+   "chosen_id": "CID:6603728",
+   "match": "exact",
+   "label": "S(-)-Bay k 8644",
+   "rename": "S-Bay K8644",
+   "reason": "Label is S-Bay K8644; PubChem CID 6603728 is (4S)-Bay K 8644, the calcium-channel agonist enantiomer (the R form is an antagonist). Kept apart from racemic Bay K 8644 (CID 2303)."
+  },
+  {
+   "standard_name": "abiraterone",
+   "chosen_id": "CID:9821849",
+   "match": "exact",
+   "rename": "abiraterone acetate",
+   "reason": "Label is abiraterone acetate, an ester prodrug with its own PubChem compound (CID 9821849); esters keep their own ID, so it is not merged into abiraterone."
+  }
+ ],
+ "ingredient_class_overrides": [
+  {
+   "name": "linsitinib",
+   "analysis_class": "anticancer: kinase inhibitor",
+   "reason": "Tested agent, not an assay tool: IGF-1R kinase inhibitor taken to clinical trials, tested as an anticancer drug on a Ewing sarcoma and heart chip (PMID 32955072)."
+  },
+  {
+   "name": "azd5069",
+   "analysis_class": "anticancer: other targeted or cytotoxic agent",
+   "reason": "Tested agent, not an assay tool: CXCR2 antagonist (AZD5069, clinical candidate) tested for reducing tumor spheroid invasion (PMID 38898176)."
+  },
+  {
+   "name": "az1",
+   "analysis_class": "other",
+   "reason": "Tested agent, not an assay tool: AstraZeneca candidate compound tested for cytotoxicity and cytokine release (PMID 41535586)."
+  },
+  {
+   "name": "az2",
+   "analysis_class": "other",
+   "reason": "Tested agent, not an assay tool: AstraZeneca candidate compound tested for cytotoxicity and cytokine release (PMID 41535586)."
+  },
+  {
+   "name": "N-acetylcysteine amide",
+   "analysis_class": "other",
+   "reason": "Tested agent, not an assay tool: antioxidant drug candidate (NACA) whose blood-brain barrier permeability and toxicity were tested (PMID 34174140)."
+  }
+ ],
+ "disease_family_merges": [
+  {
+   "from": "drug-induced liver injury",
+   "to": "hepatotoxicity",
+   "condition_type": "induced_injury",
+   "reason": "MONDO 'drug-induced liver injury' and EFO 'hepatotoxicity' describe the same in-experiment liver injury; EFO's term also covers toxicants (e.g. cadmium), so it is the umbrella family."
+  },
+  {
+   "from": "acute liver failure",
+   "to": "hepatotoxicity",
+   "condition_type": "induced_injury",
+   "reason": "Here acute liver failure is induced by the tested drug (e.g. acetaminophen); it is a severity of the same induced liver injury."
+  },
+  {
+   "from": "kidney injury",
+   "to": "nephrotoxicity",
+   "condition_type": "induced_injury",
+   "reason": "Drug-induced kidney injury and nephrotoxicity are the same induced condition in this corpus."
+  },
+  {
+   "from": "Nephropathy",
+   "to": "nephrotoxicity",
+   "condition_type": "induced_injury",
+   "reason": "Adriamycin-induced nephropathy is an induced kidney injury."
+  },
+  {
+   "from": "acute kidney injury",
+   "to": "nephrotoxicity",
+   "condition_type": "induced_injury",
+   "reason": "AKI labels here are induced by the tested agent (e.g. cisplatin)."
+  },
+  {
+   "from": "heart injury",
+   "to": "cardiotoxicity",
+   "condition_type": "induced_injury",
+   "reason": "Induced heart injury is cardiotoxicity."
+  },
+  {
+   "from": "head and neck squamous cell carcinoma",
+   "to": "head and neck cancer",
+   "condition_type": "cancer",
+   "reason": "Hypopharyngeal SCC is a head and neck cancer; the corpus already has a 'head and neck cancer' family."
+  },
+  {
+   "from": "urothelial carcinoma",
+   "to": "urinary bladder cancer",
+   "condition_type": "cancer",
+   "reason": "Urothelial carcinoma models here have the bladder as primary site."
+  },
+  {
+   "from": "cervical carcinoma",
+   "to": "cervical cancer",
+   "condition_type": "cancer",
+   "reason": "Review 2026-10-26: PMID 38029413 ('Organ-on-Chip Model of Cervical Cancer') uses SiHa, 'an established cell line from a squamous carcinoma grade II' (Cellosaurus CVCL_0032: cervical squamous cell carcinoma). Its tumor origin (squamous cell carcinoma, cervix) had landed in family 'cervical carcinoma' while its disease name 'cervical cancer' is in family 'cervical cancer', so one tumor counted in two families."
+  },
+  {
+   "from": "cancer",
+   "to": "adenocarcinoma",
+   "condition_type": "cancer",
+   "reason": "Review 2026-10-26: PMID 36327566 names only a 'patient-derived cancer organoid'; the Discussion calls it 'the patient-derived adenocarcinoma organoid' and no organ is stated anywhere in the paper (the cited Kondo et al. organoids are not identified in the text, so no site is inferred). 'cancer' is a generic family, which the family rule forbids; adenocarcinoma, site unknown, is the most specific level the paper supports and matches the model's tumor origin."
+  },
+  {
+   "from": "Arterial thrombosis",
+   "to": "arterial thrombosis",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Dysesthesia",
+   "to": "dysesthesia",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Hypertension",
+   "to": "hypertension",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Insulin resistance",
+   "to": "insulin resistance",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Intraventricular hemorrhage",
+   "to": "intraventricular hemorrhage",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Invasive pulmonary aspergillosis",
+   "to": "invasive pulmonary aspergillosis",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Myocardial fibrosis",
+   "to": "myocardial fibrosis",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Oral ulcer",
+   "to": "oral ulcer",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Sepsis",
+   "to": "sepsis",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Cytokine storm",
+   "to": "cytokine storm",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Hypercoagulability",
+   "to": "hypercoagulability",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Impaired flow-mediated arterial dilatation",
+   "to": "impaired flow-mediated arterial dilatation",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Neuroinflammation",
+   "to": "neuroinflammation",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "Peripheral demyelination",
+   "to": "peripheral demyelination",
+   "reason": "Capitalization only: a common noun family written in lower case like the rest (user decision 2026-10-28)."
+  },
+  {
+   "from": "ischemic stroke",
+   "to": "stroke disorder",
+   "condition_type": "disease",
+   "reason": "Ischemic stroke (41078791) and stroke (40932114) are one family; MONDO stroke disorder is the parent (user decision 2026-10-28)."
+  }
+ ],
+ "overrides": [
+  {
+   "entity": "disease",
+   "label": "sarcoma (primary site: soft tissue)",
+   "set": {
+    "ontology_id": "MONDO:0005089",
+    "ontology_label": "sarcoma",
+    "disease_specific": "sarcoma",
+    "family_id": "MONDO:0005089",
+    "disease_family": "sarcoma"
+   },
+   "reason": "Review 2026-10-26: PMID 36037061 states only 'human-derived sarcoma cells (HT-1080)'; 'soft tissue' was inferred by the extraction, and Cellosaurus (CVCL_0317) gives fibrosarcoma from the pelvis/acetabulum. The tumor origin is set to sarcoma, the level the paper states, which is also the family of the model's disease name 'sarcoma'."
+  },
+  {
+   "entity": "disease",
+   "label": "aristolochic acid nephropathy",
+   "set": {
+    "condition_type": "induced_injury",
+    "inducing_agent": "aristolochic acid",
+    "disease_family": "nephrotoxicity",
+    "areas": [
+     "kidney and urinary"
+    ]
+   },
+   "reason": "The chip models expose kidney cells to aristolochic acid in the experiment, so this is an induced injury; MONDO lists the label only as a synonym of Balkan nephropathy."
+  },
+  {
+   "entity": "disease",
+   "label": "steatohepatitis",
+   "set": {
+    "disease_family": "metabolic dysfunction-associated steatotic liver disease",
+    "areas": [
+     "liver and biliary"
+    ]
+   },
+   "reason": "No ontology match; steatohepatitis belongs to the steatotic liver disease spectrum used as family for NASH/MASH."
+  },
+  {
+   "entity": "disease",
+   "label": "liver fibrosis",
+   "set": {
+    "ontology_id": "MONDO:0100430",
+    "ontology_label": "fibrotic liver disease",
+    "disease_specific": "fibrotic liver disease",
+    "disease_family": "fibrotic liver disease",
+    "match": "synonym",
+    "method": "reviewed_override"
+   },
+   "reason": "MONDO 'fibrotic liver disease' (synonym hepatic fibrosis; the pilot-33 dictionary ID) was not among the retrieved candidates, so the HP phenotype term was used."
+  },
+  {
+   "entity": "disease",
+   "label": "hepatic fibrosis",
+   "set": {
+    "ontology_id": "MONDO:0100430",
+    "ontology_label": "fibrotic liver disease",
+    "disease_specific": "fibrotic liver disease",
+    "disease_family": "fibrotic liver disease",
+    "match": "synonym",
+    "method": "reviewed_override"
+   },
+   "reason": "MONDO 'fibrotic liver disease' (synonym hepatic fibrosis; the pilot-33 dictionary ID) was not among the retrieved candidates, so the HP phenotype term was used."
+  },
+  {
+   "entity": "disease",
+   "label": "Metastasis",
+   "set": {
+    "condition_type": "cancer",
+    "standard_name": "breast cancer",
+    "ontology_id": "MONDO:0007254",
+    "ontology_label": "breast cancer",
+    "disease_specific": "breast cancer",
+    "family_id": "MONDO:0007254",
+    "disease_family": "breast cancer",
+    "areas": [
+     "cancer"
+    ],
+    "oncotree_code": "BREAST",
+    "oncotree_name": "Breast",
+    "oncotree_main_type": "Breast Cancer",
+    "oncotree_tissue": "Breast",
+    "cancer_primary_site": "breast",
+    "cancer_histology": "",
+    "qualifiers": [
+     "metastatic",
+     "extravasation"
+    ]
+   },
+   "reason": "A property of the modeled cancer, not a separate condition: folded into the cancer with a qualifier (user decision 2026-10-28). MDA-MB-231 breast cancer cells perfused into a vascularized micro-organ (37782104)."
+  },
+  {
+   "entity": "disease",
+   "label": "Cancer metastasis",
+   "set": {
+    "condition_type": "cancer",
+    "standard_name": "ovarian cancer",
+    "ontology_id": "MONDO:0008170",
+    "ontology_label": "ovarian cancer",
+    "disease_specific": "ovarian cancer",
+    "family_id": "MONDO:0008170",
+    "disease_family": "ovarian cancer",
+    "areas": [
+     "cancer"
+    ],
+    "oncotree_code": "OVARY",
+    "oncotree_name": "Ovary/Fallopian Tube",
+    "oncotree_main_type": "Ovarian/Fallopian Tube Cancer",
+    "oncotree_tissue": "Ovary/Fallopian Tube",
+    "cancer_primary_site": "ovary",
+    "cancer_histology": "",
+    "qualifiers": [
+     "metastatic",
+     "extravasation"
+    ]
+   },
+   "reason": "A property of the modeled cancer, not a separate condition: folded into the cancer with a qualifier (user decision 2026-10-28). SKOV3 ovarian cancer spheroids in an extravasation chip (38282966)."
+  },
+  {
+   "entity": "disease",
+   "label": "breast cancer desmoplasia",
+   "set": {
+    "condition_type": "cancer",
+    "standard_name": "breast cancer",
+    "ontology_id": "MONDO:0007254",
+    "ontology_label": "breast cancer",
+    "disease_specific": "breast cancer",
+    "family_id": "MONDO:0007254",
+    "disease_family": "breast cancer",
+    "areas": [
+     "cancer"
+    ],
+    "oncotree_code": "BREAST",
+    "oncotree_name": "Breast",
+    "oncotree_main_type": "Breast Cancer",
+    "oncotree_tissue": "Breast",
+    "cancer_primary_site": "breast",
+    "cancer_histology": "",
+    "qualifiers": [
+     "desmoplastic"
+    ]
+   },
+   "reason": "A property of the modeled cancer, not a separate condition: folded into the cancer with a qualifier (user decision 2026-10-28). Desmoplastic stroma of breast tumoroids (39041892)."
+  },
+  {
+   "entity": "disease",
+   "label": "gemcitabine resistance",
+   "set": {
+    "condition_type": "cancer",
+    "standard_name": "bladder cancer",
+    "ontology_id": "MONDO:0001187",
+    "ontology_label": "urinary bladder cancer",
+    "disease_specific": "urinary bladder cancer",
+    "family_id": "MONDO:0001187",
+    "disease_family": "urinary bladder cancer",
+    "areas": [
+     "cancer"
+    ],
+    "oncotree_code": "BLADDER",
+    "oncotree_name": "Bladder/Urinary Tract",
+    "oncotree_main_type": "Bladder/Urinary Tract Cancer",
+    "oncotree_tissue": "Bladder/Urinary Tract",
+    "cancer_primary_site": "bladder",
+    "cancer_histology": "",
+    "qualifiers": [
+     "gemcitabine-resistant"
+    ]
+   },
+   "reason": "A property of the modeled cancer, not a separate condition: folded into the cancer with a qualifier (user decision 2026-10-28). Gemcitabine-resistant T24 bladder cancer lines (38268938)."
+  },
+  {
+   "entity": "disease",
+   "label": "Statin associated musculoskeletal symptoms (SAMS)",
+   "set": {
+    "condition_type": "disease"
+   },
+   "reason": "Patient-derived myoblasts from people with statin muscle symptoms: a disease phenotype carried by the cells, not an injury induced in the experiment (33237943)."
+  },
+  {
+   "entity": "disease",
+   "label": "acute kidney injury",
+   "set": {
+    "disease_family": "acute kidney injury"
+   },
+   "reason": "H2O2-induced acute kidney injury built before testing MSC vesicles (36382606); the nephrotoxicity family name implies a tested drug."
+  },
+  {
+   "entity": "disease",
+   "label": "Hypoxia-induced gut and liver dysfunction",
+   "set": {
+    "standard_name": "hypoxia",
+    "disease_specific": "hypoxia",
+    "disease_family": "hypoxia"
+   },
+   "reason": "Cells kept at 1% O2 (42150191): tissue hypoxia, not hypoxemia, which is low blood oxygen."
+  },
+  {
+   "entity": "disease",
+   "label": "Synucleinopathy",
+   "set": {
+    "disease_family": "Parkinson disease"
+   },
+   "reason": "The same Parkinson's disease chip (34625559) carries both labels; synucleinopathy is its pathology, so it counts once under Parkinson disease."
+  },
+  {
+   "entity": "disease",
+   "label": "viral infection (mimicked by poly I:C)",
+   "set": {
+    "disease_family": "endotheliitis"
+   },
+   "reason": "Poly(I:C) builds one vascular-inflammation model (40581966), counted once under endotheliitis instead of also under response to virus."
+  }
+ ]
+}

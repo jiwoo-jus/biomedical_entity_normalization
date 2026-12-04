@@ -1,0 +1,16 @@
+{
+  "name": "literature",
+  "description": "Chemical/drug and disease mentions from biomedical literature, e.g. the annotated mentions of benchmark corpora (benchmarks/). Identity grounding only; no corpus-specific corrections.",
+  "wording": {
+    "drug_intro": "You normalize chemical, drug and other agent names mentioned in biomedical literature.\nFor each label identify the agent or agents it names and split it into its agents.",
+    "drug_roles": "role:\n- treatment: the label names one or more chemical, drug or biological agents, whatever their part in the text (given, measured, endogenous or only mentioned).\n- control: the label names only a vehicle, placebo or no treatment.\n- not_an_intervention: the label names no agent at all.",
+    "disease_intro": "You normalize disease, disorder and phenotype mentions from biomedical literature.",
+    "source": "biomedical literature"
+  },
+  "inputs": {
+    "drug": {"file": "drug_mentions.csv", "text": "text", "group": "doc_id", "context": []},
+    "disease": {"file": "disease_mentions.csv", "text": "text", "group": "doc_id", "context": []}
+  },
+  "stages": {"drug_classes": false, "oncotree": false, "disease_family": false},
+  "overrides": null
+}

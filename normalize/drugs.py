@@ -6,17 +6,17 @@ Per unique intervention label:
   2. Each agent is looked up in PubChem (parent compound), RxNorm, ChEBI, ChEMBL, HGNC and NCBI Taxonomy.
   3. Code accepts an agent when every registry hit agrees and the standard name matched; otherwise GPT chooses
      one retrieved candidate or none, with one retry round of new search names for unmatched agents.
-  4. Grounded compounds are enriched (RxNorm ingredient, ChEMBL id, max phase, mechanism, ATC levels) and GPT
-     assigns one analysis class from that evidence.
-  5. Reviewed corrections from config/overrides.json are applied (parse fixes, identity decisions, classes).
-Code copied from the organ-chip project's step1_normalize.py with only the input and config paths changed.
+  4. Grounded compounds are enriched (RxNorm ingredient, ChEMBL id, max phase, mechanism, ATC levels). With the
+     profile's drug_classes stage, GPT then assigns one analysis class from that evidence.
+  5. Reviewed corrections from the profile's overrides file are applied (parse fixes, identity decisions, classes).
+The profile sets the input columns, the context shown to GPT and the prompt wording (normalize/profiles.py).
 """
 from __future__ import annotations
 
 from collections import Counter
 
 from . import prompts as V
-from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, item_id, pmap, pre_key, short,
+from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, item_id, pmap, pre_key,
                      write_csv)
 from .entity_llm import S, arr, enum, nullable, obj
 
@@ -135,7 +135,7 @@ def comp_key(c):
 
 
 def drug_parse_overrides(entries, items, prop):
-    """Reviewed parse corrections ('drug_parse_overrides' in config/overrides.json) for one label.
+    """Reviewed parse corrections ('drug_parse_overrides' in the overrides file) for one label.
 
     Each entry: {"label", "component" (standard name as parsed), "set": {field: value}, "reason"}. Used when the parse
     merged agents that must stay apart (e.g. R-naproxen parsed as naproxen); the GPT answer itself stays in the cache."""
@@ -153,7 +153,7 @@ def drug_parse_overrides(entries, items, prop):
 
 
 def drug_decision_overrides(entries, comps, cands, decision):
-    """Reviewed identity decisions ('drug_decisions' in config/overrides.json), matched by component standard name.
+    """Reviewed identity decisions ('drug_decisions' in the overrides file), matched by component standard name.
 
     Each entry: {"standard_name", "chosen_id", "match", "reason"}, plus "label" when the ID is not among the retrieved
     candidates and optionally "rename" (new standard name). Replaces the GPT decision; the reason goes to the note."""
@@ -179,11 +179,12 @@ def drug_decision_overrides(entries, comps, cands, decision):
 
 
 def normalize_drugs(ctx, mentions):
-    """mentions: rows of input/drug_mentions.csv (intervention, study_id, dose, readout), in file order."""
-    reg, llm = ctx.reg, ctx.llm
+    """mentions: rows of the drug input file, in file order; the profile names the label, group and context columns."""
+    reg, llm, P, prof = ctx.reg, ctx.llm, ctx.prompts, ctx.profile
+    text_col, group_col = prof.column('drug', 'text'), prof.column('drug', 'group')
     groups = Groups('dr_')
     for r in mentions:
-        groups.add(r['intervention'], r['study_id'], {'dose': short(r.get('dose'), 80), 'readout': short(r.get('readout'), 60)})
+        groups.add(r[text_col], r[group_col], prof.context('drug', r))
     items = groups.items()
     comp_schema = obj(text=S(), kind=enum(V.DRUG_KINDS), standard_name=S(), form_qualifier=nullable(),
                       search_names=arr(S()), gene_symbol=nullable(), organism=nullable())
@@ -197,7 +198,7 @@ def normalize_drugs(ctx, mentions):
                 raise ValueError('empty standard_name')
 
     print(f'Drugs: {len(items)} unique labels')
-    prop = llm.run('drug_propose', V.PROMPT_VERSION, V.DRUG_PROPOSE, items, schema, batch_size=25, check=check)
+    prop = llm.run('drug_propose', V.PROMPT_VERSION, P.DRUG_PROPOSE, items, schema, batch_size=25, check=check)
     cfg = ctx.overrides
     overrides = drug_parse_overrides(cfg.get('drug_parse_overrides', []), items, prop)
 
@@ -237,7 +238,7 @@ def normalize_drugs(ctx, mentions):
                 'candidates': list(cands[ck].values())[:12]}
 
     todo = [adj_item(ck) for ck in comps if ck not in decision and cands[ck]]
-    res = llm.run('drug_adjudicate', V.PROMPT_VERSION, V.DRUG_ADJUDICATE, todo, ADJ_SCHEMA, batch_size=15, check=check_choice)
+    res = llm.run('drug_adjudicate', V.PROMPT_VERSION, P.DRUG_ADJUDICATE, todo, ADJ_SCHEMA, batch_size=15, check=check_choice)
     for ck, r in res.items():
         decision[ck] = {**r, 'method': 'gpt_choice_among_registry_candidates'}
     # Agentic retry: new search names for groundable kinds without a match.
@@ -246,7 +247,7 @@ def normalize_drugs(ctx, mentions):
               'kind': comps[ck]['kind'], 'standard_name': comps[ck]['standard_name'], 'failed_search_names': comps[ck]['search_names']}
              for ck in comps if comps[ck]['kind'] in groundable and not (decision.get(ck) or {}).get('chosen_id')]
     if retry:
-        names = llm.run('drug_retry_names', V.PROMPT_VERSION, V.DRUG_RETRY, retry, RETRY_SCHEMA, batch_size=25)
+        names = llm.run('drug_retry_names', V.PROMPT_VERSION, P.DRUG_RETRY, retry, RETRY_SCHEMA, batch_size=25)
         todo = []
         found = pmap(lambda it: drug_candidates(reg, comps[it['key']], names[it['key']]['search_names']), retry)
         for it, new in zip(retry, found):
@@ -254,7 +255,7 @@ def normalize_drugs(ctx, mentions):
             if new:
                 cands[it['key']] = {**cands[it['key']], **new}
                 todo.append(adj_item(it['key']))
-        res = llm.run('drug_adjudicate_retry', V.PROMPT_VERSION, V.DRUG_ADJUDICATE, todo, ADJ_SCHEMA, batch_size=15, check=check_choice)
+        res = llm.run('drug_adjudicate_retry', V.PROMPT_VERSION, P.DRUG_ADJUDICATE, todo, ADJ_SCHEMA, batch_size=15, check=check_choice)
         for ck, r in res.items():
             if r['chosen_id']:
                 decision[ck] = {**r, 'method': 'gpt_choice_after_retry_search'}
@@ -313,25 +314,12 @@ def normalize_drugs(ctx, mentions):
     for g in ingredients.values():
         g['name'] = g['names'].most_common(1)[0][0]
 
-    # Global analysis class with registry evidence.
-    cls_items = [{'key': item_id('di_', i), 'name': g['name'], 'kind': g['kind'], 'atc': [g.get('atc_l2', ''), g.get('atc_l4', '')] if g.get('atc_codes') else [],
-                  'mechanisms': g.get('mechanisms', []), 'max_phase': g.get('max_phase', ''), 'examples': [t for t, _ in g['texts'].most_common(2)]}
-                 for i, g in ingredients.items()]
-    cls = llm.run('drug_classify', V.PROMPT_VERSION, V.DRUG_CLASSIFY, cls_items, obj(key=S(), analysis_class=enum(V.DRUG_CLASSES)), batch_size=40)
-    for i, g in ingredients.items():
-        g['analysis_class'] = cls[item_id('di_', i)]['analysis_class']
-    # Reviewed classes ('ingredient_class_overrides' in config/overrides.json), matched by ingredient name.
-    for e in cfg.get('ingredient_class_overrides', []):
-        hit = [g for g in ingredients.values() if pre_key(g['name']) == pre_key(e['name'])]
-        if e['analysis_class'] not in V.DRUG_CLASSES:
-            raise ValueError(f'unknown analysis class {e["analysis_class"]!r} for {e["name"]}')
-        for g in hit:
-            overrides.append({'entity': 'drug', 'label': g['name'], 'before': {'analysis_class': g['analysis_class']},
-                              'after': {'analysis_class': e['analysis_class']}, 'reason': e['reason'], 'status': 'applied'})
-            g['analysis_class'] = e['analysis_class']
-        if not hit:
-            overrides.append({'entity': 'drug', 'label': e['name'], 'before': {}, 'after': {'analysis_class': e['analysis_class']},
-                              'reason': e['reason'], 'status': 'ingredient not found'})
+    # Optional stage: global analysis class with registry evidence.
+    if prof.stages['drug_classes']:
+        overrides += classify_ingredients(ctx, ingredients)
+    else:
+        for g in ingredients.values():
+            g['analysis_class'] = ''
 
     # Per-label crosswalk.
     joiner = {'combination': ' + ', 'sequential': ' → ', 'alternatives': ' | '}
@@ -368,3 +356,28 @@ def normalize_drugs(ctx, mentions):
                   **{k: (decision.get(ck) or {}).get(k, '') for k in ('match', 'confidence', 'method', 'note')}} for ck, c in comps.items()]
     write_csv(ctx.out / 'drug_component_decisions.csv', comp_rows)
     return {'groups': groups, 'labels': label_rows, 'ingredients': ingredients, 'overrides': overrides}
+
+
+def classify_ingredients(ctx, ingredients):
+    """drug_classes stage: one analysis class per ingredient from its registry evidence, then reviewed classes
+    ('ingredient_class_overrides' in the overrides file, matched by ingredient name). Returns the applied overrides."""
+    cfg, overrides = ctx.overrides, []
+    cls_items = [{'key': item_id('di_', i), 'name': g['name'], 'kind': g['kind'], 'atc': [g.get('atc_l2', ''), g.get('atc_l4', '')] if g.get('atc_codes') else [],
+                  'mechanisms': g.get('mechanisms', []), 'max_phase': g.get('max_phase', ''), 'examples': [t for t, _ in g['texts'].most_common(2)]}
+                 for i, g in ingredients.items()]
+    cls = ctx.llm.run('drug_classify', V.PROMPT_VERSION, ctx.prompts.DRUG_CLASSIFY, cls_items,
+                      obj(key=S(), analysis_class=enum(V.DRUG_CLASSES)), batch_size=40)
+    for i, g in ingredients.items():
+        g['analysis_class'] = cls[item_id('di_', i)]['analysis_class']
+    for e in cfg.get('ingredient_class_overrides', []):
+        hit = [g for g in ingredients.values() if pre_key(g['name']) == pre_key(e['name'])]
+        if e['analysis_class'] not in V.DRUG_CLASSES:
+            raise ValueError(f'unknown analysis class {e["analysis_class"]!r} for {e["name"]}')
+        for g in hit:
+            overrides.append({'entity': 'drug', 'label': g['name'], 'before': {'analysis_class': g['analysis_class']},
+                              'after': {'analysis_class': e['analysis_class']}, 'reason': e['reason'], 'status': 'applied'})
+            g['analysis_class'] = e['analysis_class']
+        if not hit:
+            overrides.append({'entity': 'drug', 'label': e['name'], 'before': {}, 'after': {'analysis_class': e['analysis_class']},
+                              'reason': e['reason'], 'status': 'ingredient not found'})
+    return overrides

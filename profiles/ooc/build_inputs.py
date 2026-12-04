@@ -2,7 +2,7 @@
 
 Only needed to regenerate the bundled inputs; the pipeline itself never reads the organ-chip project.
 
-    python tools/build_inputs_from_ooc.py /path/to/organ_chip_analysis_model_merge/inputs
+    python profiles/ooc/build_inputs.py /path/to/organ_chip_analysis_model_merge/inputs
 
 Rows keep the snapshot order (outcomes.csv for drugs, models.csv for diseases) because the first label variant and
 the first two contexts of each label follow that order, and they are part of the cached GPT items.
@@ -15,7 +15,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from normalize.common import jl, read_csv, write_csv  # noqa: E402
 from normalize.diseases import tumor_label  # noqa: E402

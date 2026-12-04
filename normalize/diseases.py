@@ -6,19 +6,20 @@ Per unique label:
   2. Candidates are retrieved from MONDO, EFO, HP and GO through the EBI Ontology Lookup Service, in an order
      that depends on the condition type. An exact label (or unique exact synonym) match is accepted in code;
      otherwise GPT chooses one retrieved candidate or none, with one retry round of new search names.
-  3. Every cancer label also gets an OncoTree code chosen by GPT among OncoTree candidates.
-  4. A family level is chosen by GPT among the concept's own ontology ancestors (checked in code), with 1 or 2
-     disease areas; equivalent families from different ontologies are then consolidated.
-  5. Reviewed corrections from config/overrides.json are applied (family merges, per-label fixes).
-Code copied from the organ-chip project's step1_normalize.py with only the input and config paths changed.
+  3. oncotree stage: every cancer label also gets an OncoTree code chosen by GPT among OncoTree candidates.
+  4. disease_family stage: a family level is chosen by GPT among the concept's own ontology ancestors (checked in
+     code), with 1 or 2 disease areas; equivalent families from different ontologies are then consolidated.
+  5. Reviewed corrections from the profile's overrides file are applied (family merges, per-label fixes).
+Steps 3 and 4 run only when the profile turns them on. The profile also sets the input columns, the context shown to
+GPT and the prompt wording (normalize/profiles.py).
 """
 from __future__ import annotations
 
 from collections import defaultdict
 
 from . import prompts as V
-from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, item_id, jl,
-                     pmap, pre_key, short, write_csv)
+from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, item_id, pmap, pre_key,
+                     short, write_csv)
 from .entity_llm import S, arr, enum, nullable, obj
 
 
@@ -63,7 +64,7 @@ def ground_ontology(ctx, task, terms, what, sources, extra=''):
                 out[k] = {'id': by_syn[0]['id'], 'label': by_syn[0]['label'], 'match': 'synonym', 'confidence': 'high', 'method': 'ontology_exact_synonym'}
             if by_label or by_syn:
                 break
-    system = V.ONTOLOGY_ADJUDICATE.format(what=what, sources=sources, extra=extra)
+    system = ctx.prompts.ONTOLOGY_ADJUDICATE.format(what=what, sources=sources, extra=extra)
 
     def adj_items(keys):
         return [{'key': k, 'label': terms[k]['label'], 'standard_name': terms[k]['standard_name'], 'context': terms[k].get('context'),
@@ -80,7 +81,7 @@ def ground_ontology(ctx, task, terms, what, sources, extra=''):
     retry = [{'key': k, 'label': terms[k]['label'], 'standard_name': terms[k]['standard_name'], 'failed_search_names':
               dedupe([terms[k]['standard_name'], *terms[k]['search_names']])} for k in cands if k not in out]
     if retry:
-        names = llm.run(task + '_retry_names', V.PROMPT_VERSION, V.ONTOLOGY_RETRY.format(what=what, sources=sources), retry,
+        names = llm.run(task + '_retry_names', V.PROMPT_VERSION, ctx.prompts.ONTOLOGY_RETRY.format(what=what, sources=sources), retry,
                         RETRY_SCHEMA, batch_size=25)
         todo = []
         found = pmap(lambda it: ontology_candidates(reg, names[it['key']]['search_names'], terms[it['key']]['ontologies']), retry)
@@ -132,27 +133,29 @@ def oncotree_candidates(tree, words, n=10):
     return [{'id': t['code'], 'label': t['name'], 'main_type': t['mainType'], 'tissue': t['tissue'], 'level': t['level']} for t in best + tissues]
 
 
-def mention_context(r):
-    """Context shown to GPT for one mention: the model's target organs, condition description, main interventions
-    and the paper title (all optional)."""
-    return {'organs': jl(r.get('organs'))[:4], 'condition': short(r.get('condition'), 220),
-            'interventions': jl(r.get('interventions'))[:4], 'title': short(r.get('title'), 120)}
-
-
 def tumor_label(histology, primary_site):
     """Label used for a tumor-origin mention when only histology and primary site are known."""
     return f'{histology or "tumor"} (primary site: {primary_site or "not stated"})'
 
 
+def mention_source(prof, r):
+    """'disease_modeled' or 'tumor_origin' for one input row; rows without a source column are disease_modeled."""
+    col = prof.column('disease', 'source')
+    return (r.get(col) if col else '') or 'disease_modeled'
+
+
 def normalize_diseases(ctx, mentions):
-    """mentions: rows of input/disease_mentions.csv (label, source, study_id, context columns), in file order.
-    source is 'disease_modeled' (a disease or condition label) or 'tumor_origin' (always treated as cancer)."""
-    reg, llm = ctx.reg, ctx.llm
+    """mentions: rows of the disease input file, in file order; the profile names the label, group, source and
+    context columns. source is 'disease_modeled' (a disease or condition label) or 'tumor_origin' (always treated as
+    cancer)."""
+    llm, P, prof = ctx.llm, ctx.prompts, ctx.profile
+    text_col, group_col = prof.column('disease', 'text'), prof.column('disease', 'group')
     dz, tu = Groups('ds_'), Groups('tu_')
     for r in mentions:
-        if r['source'] not in SOURCES:
-            raise ValueError(f'unknown source {r["source"]!r} for label {r["label"]!r}; use one of {SOURCES}')
-        (tu if r['source'] == 'tumor_origin' else dz).add(r['label'], r['study_id'], mention_context(r))
+        src = mention_source(prof, r)
+        if src not in SOURCES:
+            raise ValueError(f'unknown source {src!r} for label {r[text_col]!r}; use one of {SOURCES}')
+        (tu if src == 'tumor_origin' else dz).add(r[text_col], r[group_col], prof.context('disease', r))
     items = dz.items() + [{**it, 'source': 'tumor origin (histology and primary site); condition_type must be cancer'} for it in tu.items()]
     schema = obj(key=S(), condition_type=enum(V.CONDITION_TYPES), standard_name=S(), search_names=arr(S()), qualifiers=arr(S()),
                  inducing_agent=nullable(), affected_organ=nullable(), cancer_primary_site=nullable(), cancer_histology=nullable())
@@ -162,80 +165,15 @@ def normalize_diseases(ctx, mentions):
             raise ValueError('tumor-origin items must be cancer')
 
     print(f'Diseases: {len(dz.g)} disease labels, {len(tu.g)} tumor-origin labels')
-    prop = llm.run('disease_propose', V.PROMPT_VERSION, V.DISEASE_PROPOSE, items, schema, batch_size=20, check=check)
+    prop = llm.run('disease_propose', V.PROMPT_VERSION, P.DISEASE_PROPOSE, items, schema, batch_size=20, check=check)
     terms = {it['key']: {'label': it['label'], 'standard_name': prop[it['key']]['standard_name'], 'search_names': prop[it['key']]['search_names'],
                          'context': it['context'][:1], 'ontologies': DISEASE_ONTOLOGIES[prop[it['key']]['condition_type']]} for it in items}
     ground = ground_ontology(ctx, 'disease', terms, 'disease and condition labels', 'MONDO, EFO, HP and GO',
                              extra='- For induced injuries, an injury/toxicity phenotype term (EFO/HP) is acceptable when MONDO has none.\n'
                                    '- For tumor-origin items, choose the cancer concept for that histology at that primary site.')
-    # OncoTree code for every cancer item.
-    tree = reg.oncotree()
-    onc_items = []
-    for it in items:
-        p = prop[it['key']]
-        if p['condition_type'] == 'cancer':
-            c = oncotree_candidates(tree, [p['standard_name'], p['cancer_histology'], p['cancer_primary_site'], it['label']])
-            if c:
-                onc_items.append({'key': it['key'], 'label': it['label'], 'standard_name': p['standard_name'], 'primary_site': p['cancer_primary_site'],
-                                  'histology': p['cancer_histology'], 'candidates': c})
-    onc = llm.run('tumor_oncotree', V.PROMPT_VERSION, V.ONTOLOGY_ADJUDICATE.format(
-        what='tumor types', sources='OncoTree (MSK cancer type classification; tissue -> main type -> subtype)',
-        extra='- Choose the most specific OncoTree type the label supports; use a tissue-level node only if histology is not stated.'),
-        onc_items, ADJ_SCHEMA, batch_size=15, check=check_choice)
-    onc_by_code = {t['code']: t for t in tree}
-
-    # Hierarchy: family among ontology ancestors, and areas, seen with the whole corpus concept list.
-    prefetch_ancestors(reg, [g['id'] for g in ground.values()])
-    concepts = {}
-    for it in items:
-        g, p = ground[it['key']], prop[it['key']]
-        if p['condition_type'] == 'not_a_condition':
-            continue
-        ck = g['id'] or 'none:' + pre_key(p['standard_name'])
-        concepts.setdefault(ck, {'key': item_id('dh_', ck), 'id': g['id'] or 'none', 'label': g['label'] or p['standard_name'],
-                                 'condition_type': p['condition_type'], 'ancestors': ancestors_of(reg, g['id'])})
-    corpus = sorted({c['label'] for c in concepts.values()})
-    hier_items = list(concepts.values())
-
-    def hcheck(it, r):
-        allowed = {it['id']} | {a.split(' ')[0] for a in it['ancestors']}
-        if it['id'] == 'none':
-            if r['family_id'] != 'none':
-                raise ValueError('family_id must be none for concepts without id')
-        elif r['family_id'] not in allowed:
-            raise ValueError(f'family_id {r["family_id"]} is neither the concept nor one of its ancestors')
-        if not 1 <= len(r['areas']) <= 2:
-            raise ValueError('give 1 or 2 areas')
-
-    hier = llm.run('disease_hierarchy', V.PROMPT_VERSION, V.DISEASE_HIERARCHY, hier_items,
-                   obj(key=S(), family_id=S(), family_name=S(), areas=arr(enum(V.DISEASE_AREAS))), batch_size=30,
-                   instruction='CORPUS CONCEPTS: ' + '; '.join(corpus), check=hcheck)
-    # Consolidate equivalent families across ontologies; canonical names must come from the family list.
-    fams = defaultdict(lambda: {'members': set(), 'types': set(), 'ids': set()})
-    for c in hier_items:
-        h = hier[c['key']]
-        f = fams[h['family_name']]
-        f['members'].add(c['label'])
-        f['types'].add(c['condition_type'])
-        f['ids'].add(h['family_id'])
-    fam_names = sorted(fams)
-    fam_items = [{'key': item_id('df_', n), 'family': n, 'family_id': sorted(fams[n]['ids'])[0], 'condition_types': sorted(fams[n]['types']),
-                  'members': sorted(fams[n]['members'])[:8]} for n in fam_names]
-
-    def fcheck(it, r):
-        if r['canonical_family'] not in fams:
-            raise ValueError(f'canonical_family "{r["canonical_family"]}" is not in the family list')
-
-    cons = llm.run('disease_family_consolidate', V.PROMPT_VERSION, V.DISEASE_FAMILY_CONSOLIDATE, fam_items,
-                   obj(key=S(), canonical_family=S()), batch_size=400, max_output_tokens=30000,
-                   instruction='FAMILY LIST: ' + ' | '.join(fam_names), check=fcheck)
-    canon = {it['family']: cons[it['key']]['canonical_family'] for it in fam_items}
-    canon_id = {n: sorted(fams[n]['ids'])[0] for n in fam_names}
-    for c in hier_items:
-        h = hier[c['key']]
-        h['family_name_before_consolidation'] = h['family_name']
-        h['family_name'] = canon[h['family_name']]
-        h['family_id'] = canon_id[h['family_name']]
+    # Optional stages: OncoTree code for every cancer item; family among ontology ancestors and disease areas.
+    onc, onc_by_code = assign_oncotree(ctx, items, prop) if prof.stages['oncotree'] else ({}, {})
+    hier_items, hier = disease_families(ctx, items, prop, ground) if prof.stages['disease_family'] else ([], {})
     rows = {}
     for it in items:
         g, p = ground[it['key']], prop[it['key']]
@@ -259,12 +197,93 @@ def normalize_diseases(ctx, mentions):
         elif g['confidence'] == 'low':
             ctx.flag('disease', it['key'], it['label'], 'low-confidence ontology match', f'{g["id"]} {g["label"]}')
     # disease_concepts.csv shows the model's family choices; reviewed merges and label fixes apply to the crosswalk only.
-    write_csv(ctx.out / 'disease_concepts.csv', [{**c, 'family_id': hier[c['key']]['family_id'], 'family_name': hier[c['key']]['family_name'],
-                                                  'family_before_consolidation': hier[c['key']]['family_name_before_consolidation'],
-                                                  'areas': hier[c['key']]['areas']} for c in hier_items])
-    overrides = family_merges(ctx.overrides, rows) + apply_label_overrides(ctx.overrides, 'disease', rows)
+    if prof.stages['disease_family']:
+        write_csv(ctx.out / 'disease_concepts.csv', [{**c, 'family_id': hier[c['key']]['family_id'], 'family_name': hier[c['key']]['family_name'],
+                                                      'family_before_consolidation': hier[c['key']]['family_name_before_consolidation'],
+                                                      'areas': hier[c['key']]['areas']} for c in hier_items])
+    overrides = (family_merges(ctx.overrides, rows) if prof.stages['disease_family'] else []) + \
+        apply_label_overrides(ctx.overrides, 'disease', rows)
     write_csv(ctx.out / 'disease_label_crosswalk.csv', list(rows.values()))
     return {'dz': dz, 'tu': tu, 'labels': rows, 'overrides': overrides}
+
+
+def assign_oncotree(ctx, items, prop):
+    """oncotree stage: an OncoTree code chosen by GPT among OncoTree candidates, for every cancer item."""
+    reg, llm = ctx.reg, ctx.llm
+    tree = reg.oncotree()
+    onc_items = []
+    for it in items:
+        p = prop[it['key']]
+        if p['condition_type'] == 'cancer':
+            c = oncotree_candidates(tree, [p['standard_name'], p['cancer_histology'], p['cancer_primary_site'], it['label']])
+            if c:
+                onc_items.append({'key': it['key'], 'label': it['label'], 'standard_name': p['standard_name'], 'primary_site': p['cancer_primary_site'],
+                                  'histology': p['cancer_histology'], 'candidates': c})
+    onc = llm.run('tumor_oncotree', V.PROMPT_VERSION, ctx.prompts.ONTOLOGY_ADJUDICATE.format(
+        what='tumor types', sources='OncoTree (MSK cancer type classification; tissue -> main type -> subtype)',
+        extra='- Choose the most specific OncoTree type the label supports; use a tissue-level node only if histology is not stated.'),
+        onc_items, ADJ_SCHEMA, batch_size=15, check=check_choice)
+    onc_by_code = {t['code']: t for t in tree}
+
+    return onc, onc_by_code
+
+
+def disease_families(ctx, items, prop, ground):
+    """disease_family stage: family among the concept's ontology ancestors and 1-2 disease areas, seen with the whole
+    corpus concept list, then equivalent families from different ontologies consolidated."""
+    reg, llm = ctx.reg, ctx.llm
+    prefetch_ancestors(reg, [g['id'] for g in ground.values()])
+    concepts = {}
+    for it in items:
+        g, p = ground[it['key']], prop[it['key']]
+        if p['condition_type'] == 'not_a_condition':
+            continue
+        ck = g['id'] or 'none:' + pre_key(p['standard_name'])
+        concepts.setdefault(ck, {'key': item_id('dh_', ck), 'id': g['id'] or 'none', 'label': g['label'] or p['standard_name'],
+                                 'condition_type': p['condition_type'], 'ancestors': ancestors_of(reg, g['id'])})
+    corpus = sorted({c['label'] for c in concepts.values()})
+    hier_items = list(concepts.values())
+
+    def hcheck(it, r):
+        allowed = {it['id']} | {a.split(' ')[0] for a in it['ancestors']}
+        if it['id'] == 'none':
+            if r['family_id'] != 'none':
+                raise ValueError('family_id must be none for concepts without id')
+        elif r['family_id'] not in allowed:
+            raise ValueError(f'family_id {r["family_id"]} is neither the concept nor one of its ancestors')
+        if not 1 <= len(r['areas']) <= 2:
+            raise ValueError('give 1 or 2 areas')
+
+    hier = llm.run('disease_hierarchy', V.PROMPT_VERSION, ctx.prompts.DISEASE_HIERARCHY, hier_items,
+                   obj(key=S(), family_id=S(), family_name=S(), areas=arr(enum(V.DISEASE_AREAS))), batch_size=30,
+                   instruction='CORPUS CONCEPTS: ' + '; '.join(corpus), check=hcheck)
+    # Consolidate equivalent families across ontologies; canonical names must come from the family list.
+    fams = defaultdict(lambda: {'members': set(), 'types': set(), 'ids': set()})
+    for c in hier_items:
+        h = hier[c['key']]
+        f = fams[h['family_name']]
+        f['members'].add(c['label'])
+        f['types'].add(c['condition_type'])
+        f['ids'].add(h['family_id'])
+    fam_names = sorted(fams)
+    fam_items = [{'key': item_id('df_', n), 'family': n, 'family_id': sorted(fams[n]['ids'])[0], 'condition_types': sorted(fams[n]['types']),
+                  'members': sorted(fams[n]['members'])[:8]} for n in fam_names]
+
+    def fcheck(it, r):
+        if r['canonical_family'] not in fams:
+            raise ValueError(f'canonical_family "{r["canonical_family"]}" is not in the family list')
+
+    cons = llm.run('disease_family_consolidate', V.PROMPT_VERSION, ctx.prompts.DISEASE_FAMILY_CONSOLIDATE, fam_items,
+                   obj(key=S(), canonical_family=S()), batch_size=400, max_output_tokens=30000,
+                   instruction='FAMILY LIST: ' + ' | '.join(fam_names), check=fcheck)
+    canon = {it['family']: cons[it['key']]['canonical_family'] for it in fam_items}
+    canon_id = {n: sorted(fams[n]['ids'])[0] for n in fam_names}
+    for c in hier_items:
+        h = hier[c['key']]
+        h['family_name_before_consolidation'] = h['family_name']
+        h['family_name'] = canon[h['family_name']]
+        h['family_id'] = canon_id[h['family_name']]
+    return hier_items, hier
 
 
 def family_merges(cfg, rows):

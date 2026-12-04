@@ -1,14 +1,15 @@
 """Registry-grounded normalization of drug (intervention) and disease labels.
 
 Usage:
-    python run.py all            # drugs and diseases
-    python run.py drug           # drugs only
-    python run.py disease        # diseases only
-    python run.py all --input my_input --output my_output
+    python run.py all                         # drugs and diseases, profile 'ooc' (input/ -> output/)
+    python run.py drug                        # drugs only
+    python run.py disease                     # diseases only
+    python run.py all --profile literature --input my_input --output my_output
 
-Reads input/drug_mentions.csv and input/disease_mentions.csv, writes the crosswalks and the mention-level tables
-to output/. GPT answers and registry responses are cached per item in cache/, so a re-run on the same input
-makes no API calls; new labels are sent to GPT-5.4 (Azure endpoint in api_env.yaml).
+A profile (profiles/<name>/profile.json) says where the labels come from (prompt wording), which input columns hold
+the label, its group and its context, which optional stages run and which reviewed corrections apply; see
+normalize/profiles.py. GPT answers and registry responses are cached per item in cache/, so a re-run on the same
+input makes no API calls; new labels are sent to GPT-5.4 (Azure endpoint in api_env.yaml).
 """
 from __future__ import annotations
 
@@ -18,8 +19,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from normalize.common import Ctx, read_csv, write_csv
-from normalize.diseases import normalize_diseases
+from normalize.diseases import mention_source, normalize_diseases
 from normalize.drugs import normalize_drugs
+from normalize.profiles import load_profile
 
 ROOT = Path(__file__).resolve().parent
 DRUG_COLS = ['label_key', 'role', 'relation', 'normalized_intervention', 'ingredient_ids', 'ingredient_names', 'kinds',
@@ -42,29 +44,43 @@ def attach(mentions, res, label_field, cols, prefix_of):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('entity', choices=['all', 'drug', 'disease'])
-    ap.add_argument('--input', default=ROOT / 'input', type=Path)
-    ap.add_argument('--output', default=ROOT / 'output', type=Path)
+    ap.add_argument('--profile', default='ooc', help='profile name under profiles/, or a profile folder or JSON file')
+    ap.add_argument('--input', type=Path, help="input folder (default: the profile's default_input)")
+    ap.add_argument('--output', type=Path, help="output folder (default: the profile's default_output)")
     ap.add_argument('--cache', default=ROOT / 'cache', type=Path)
-    ap.add_argument('--overrides', default=ROOT / 'config/overrides.json', type=Path)
+    ap.add_argument('--overrides', type=Path, help="reviewed corrections file (default: the profile's)")
     ap.add_argument('--workers', type=int, default=6, help='parallel GPT calls')
     a = ap.parse_args(argv)
 
-    ctx = Ctx(ROOT, a.output, a.cache, a.workers, a.overrides)
+    prof = load_profile(a.profile)
+    inp, out = a.input or prof.default_input, a.output or prof.default_output
+    if not inp or not out:
+        ap.error(f'profile {prof.name!r} has no default input/output folder; give --input and --output')
+    entities = ['drug', 'disease'] if a.entity == 'all' else [a.entity]
+    for e in entities:
+        if e not in prof.inputs:
+            ap.error(f'profile {prof.name!r} defines no {e} input')
+
+    ctx = Ctx(ROOT, out, a.cache, a.workers, prof, a.overrides)
+    print(f'Profile {prof.name}: stages {[s for s, on in prof.stages.items() if on] or "none"}; '
+          f'overrides {ctx.overrides_path or "none"}', flush=True)
     summary, overrides = {}, []
-    if a.entity in ('all', 'drug'):
-        mentions = read_csv(a.input / 'drug_mentions.csv')
+    if 'drug' in entities:
+        mentions = read_csv(inp / prof.inputs['drug']['file'])
         res = normalize_drugs(ctx, mentions)
         overrides += res['overrides']
-        write_csv(ctx.out / 'drug_mentions_normalized.csv', attach(mentions, res, 'intervention', DRUG_COLS, lambda r: res['groups']))
+        write_csv(ctx.out / 'drug_mentions_normalized.csv',
+                  attach(mentions, res, prof.column('drug', 'text'), DRUG_COLS, lambda r: res['groups']))
         summary['drug'] = {'mentions': len(mentions), 'labels': len(res['labels']), 'ingredients': len(res['ingredients']),
                            'ingredients_with_registry_id': sum(not i.startswith('LOCAL:') for i in res['ingredients'])}
         print(f'  drug done; LLM so far: {ctx.llm.usage["calls"]} calls, ${ctx.llm.cost()}; registry {ctx.reg.stats}', flush=True)
-    if a.entity in ('all', 'disease'):
-        mentions = read_csv(a.input / 'disease_mentions.csv')
+    if 'disease' in entities:
+        mentions = read_csv(inp / prof.inputs['disease']['file'])
         res = normalize_diseases(ctx, mentions)
         overrides += res['overrides']
         write_csv(ctx.out / 'disease_mentions_normalized.csv',
-                  attach(mentions, res, 'label', DISEASE_COLS, lambda r: res['tu'] if r['source'] == 'tumor_origin' else res['dz']))
+                  attach(mentions, res, prof.column('disease', 'text'), DISEASE_COLS,
+                         lambda r: res['tu'] if mention_source(prof, r) == 'tumor_origin' else res['dz']))
         labels = res['labels'].values()
         summary['disease'] = {'mentions': len(mentions), 'labels': len(res['labels']),
                               'labels_with_ontology_id': sum(bool(r['ontology_id']) for r in labels),
@@ -73,6 +89,7 @@ def main(argv=None):
 
     write_csv(ctx.out / 'overrides_applied.csv', overrides, ['entity', 'label', 'before', 'after', 'reason', 'status'])
     write_csv(ctx.out / 'review_queue.csv', ctx.review, ['entity', 'item_key', 'label', 'reason', 'detail'])
+    summary['profile'] = prof.name
     summary['overrides_applied'] = sum(str(o.get('status', '')).startswith('applied') for o in overrides)
     summary['review_queue_items'] = len(ctx.review)
     summary['llm'] = {**ctx.llm.usage, 'reference_cost_usd_new_calls': ctx.llm.cost()}

@@ -1,0 +1,59 @@
+{
+  "name": "ooc",
+  "description": "Organ-on-chip corpus: intervention and disease-model labels extracted from 465 organ-on-chip papers. Reproduces the original organ-chip prompts byte for byte, so the cached GPT answers stay valid.",
+  "wording": {
+    "drug_intro": "You normalize intervention labels extracted from organ-on-chip research papers.\nFor each label decide what was applied to the experimental model and split it into its agents.",
+    "drug_roles": "role:\n- treatment: anything applied to test its effect (drugs, toxicants, cytokines, cells, microbes, radiation, shear, hypoxia, nutrients).\n- control: vehicle, untreated, medium only, DMSO only, sham, baseline, no treatment.\n- not_an_intervention: the label is a model comparison or characterization (e.g. \"chip vs static\", \"healthy vs diseased\", \"time course\"), not an applied agent.",
+    "disease_intro": "You normalize disease and condition labels describing what an organ-on-chip model represents.",
+    "source": "organ-on-chip papers"
+  },
+  "inputs": {
+    "drug": {
+      "file": "drug_mentions.csv",
+      "text": "intervention",
+      "group": "study_id",
+      "context": [
+        {
+          "column": "dose",
+          "max_chars": 80
+        },
+        {
+          "column": "readout",
+          "max_chars": 60
+        }
+      ]
+    },
+    "disease": {
+      "file": "disease_mentions.csv",
+      "text": "label",
+      "group": "study_id",
+      "source": "source",
+      "context": [
+        {
+          "column": "organs",
+          "max_items": 4
+        },
+        {
+          "column": "condition",
+          "max_chars": 220
+        },
+        {
+          "column": "interventions",
+          "max_items": 4
+        },
+        {
+          "column": "title",
+          "max_chars": 120
+        }
+      ]
+    }
+  },
+  "stages": {
+    "drug_classes": true,
+    "oncotree": true,
+    "disease_family": true
+  },
+  "overrides": "overrides.json",
+  "default_input": "input",
+  "default_output": "output"
+}

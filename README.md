@@ -1,23 +1,33 @@
 # Biomedical entity normalization
 
-This pipeline maps free-text biomedical entity labels to registry and ontology identifiers. It currently covers drugs
-(interventions) and diseases/conditions. GPT-5.4 only reads labels, proposes search names and picks among candidates that a public registry
-actually returned. Every identifier in the output comes from a registry response, and identifiers that GPT
-writes itself are rejected in code.
+This pipeline maps free-text biomedical entity labels to registry and ontology identifiers. It covers drugs
+(interventions, chemicals) and diseases/conditions. GPT-5.4 only reads labels, proposes search names and picks among
+candidates that a public registry actually returned. Every identifier in the output comes from a registry response,
+and identifiers that GPT writes itself are rejected in code.
 
-It was built for 465 organ-on-chip papers. The bundled `input/` holds that corpus's labels and `output/` holds
-the matching results.
+What depends on the corpus is kept in a **profile**: the prompt wording that says where the labels come from, the
+input columns, the optional analysis stages and the reviewed corrections. Two profiles ship with it:
+
+| profile | for | stages | corrections |
+|---|---|---|---|
+| `ooc` (default) | intervention and disease-model labels from 465 organ-on-chip papers; the bundled `input/` and `output/` | `drug_classes`, `oncotree`, `disease_family` | [profiles/ooc/overrides.json](profiles/ooc/overrides.json) |
+| `literature` | chemical and disease mentions from biomedical literature, e.g. the benchmark corpora | none (identity only) | none |
+
+[benchmarks/](benchmarks/README.md) scores the pipeline on public normalization corpora (BC5CDR, NCBI Disease,
+BioRED).
 
 ## Quick start
 
 ```bash
 pip install -r requirements.txt          # Python 3.11+; requests, PyYAML, jsonschema
-python run.py all                        # or: python run.py drug / python run.py disease
+python run.py all                        # organ-on-chip labels: input/ -> output/ (or: run.py drug / run.py disease)
+python run.py all --profile literature --input my_input --output my_output
+python -m benchmarks run --split dev     # benchmark: prepare, run the pipeline, score
 ```
 
 Each unique label is sent to GPT-5.4 and looked up in the public registries, so a run needs the Azure OpenAI
-settings below and network access. To run your own labels, replace the two files in `input/`, or point to another
-folder with `python run.py all --input my_input --output my_output`.
+settings below and network access. GPT answers and registry responses are cached in `cache/`, so a re-run on the
+same labels makes no API calls.
 
 Before the first run, create `api_env.yaml` in this folder (next to `run.py`) with your Azure OpenAI settings:
 
@@ -36,29 +46,58 @@ because the key allows billed calls.
 ## Folder layout
 
 ```
-run.py                     entry point
+run.py                     entry point: python run.py all|drug|disease [--profile NAME] [--input DIR] [--output DIR]
 api_env.yaml               Azure OpenAI settings (private)
 requirements.txt
-normalize/
+normalize/                 the pipeline (corpus-independent)
   drugs.py                 drug normalization
   diseases.py              disease normalization and the shared ontology grounding
-  prompts.py               every GPT prompt and controlled vocabulary
+  prompts.py               prompt templates with profile slots, controlled vocabularies
+  profiles.py              loads and checks a profile
   common.py                label keys, grouping, CSV helpers, run context
   entity_llm.py            batched GPT calls
   llm_client.py            HTTP transport, JSON-schema validation, one repair round
   ontology_clients.py      clients for PubChem, RxNorm/RxClass, ChEMBL, HGNC, NCBI Taxonomy, OLS, OncoTree
-config/overrides.json      reviewed corrections, each with its reason
-input/                     drug_mentions.csv, disease_mentions.csv
-output/                    results (see below)
+profiles/
+  ooc/                     organ-on-chip: profile.json, overrides.json (reviewed corrections),
+                           build_inputs.py (rebuilds input/ from the organ-chip project)
+  literature/              literature mentions: profile.json
+benchmarks/                public benchmark corpora: catalog, readers, ID crosswalks, scoring (see its README)
+input/                     organ-on-chip labels: drug_mentions.csv, disease_mentions.csv
+output/                    organ-on-chip results (see Output)
 ```
+
+## Profiles
+
+A profile is a folder under `profiles/` with a `profile.json` ([normalize/profiles.py](normalize/profiles.py)
+documents every field). `--profile` also accepts a path to a profile folder or JSON file.
+
+| field | what it sets |
+|---|---|
+| `wording` | text for the prompt slots: `drug_intro` and `drug_roles` (start of the drug parse prompt), `disease_intro` (start of the disease prompt), `source` ("… from organ-on-chip papers") |
+| `inputs` | per entity: input file name, label column (`text`), grouping column (`group`, counted as studies), optional `source` column, and the `context` columns shown to GPT (`max_chars` for text, `max_items` for a JSON list) |
+| `stages` | optional stages after identity grounding: `drug_classes`, `oncotree`, `disease_family` |
+| `overrides` | reviewed corrections file, relative to the profile folder, or `null` |
+| `default_input`, `default_output` | folders used without `--input` / `--output` |
+
+To normalize a new corpus, copy `profiles/literature/profile.json` to `profiles/<name>/profile.json`, describe your
+labels in `wording`, and point `inputs` at your columns. Different wording gives different prompts and therefore new
+GPT answers; the cache keeps each profile's answers apart. The `ooc` profile fills the slots with the original
+organ-chip text, so its prompts, cached answers and outputs are unchanged.
 
 ## Input
 
-Both files are CSV, one row per mention, and extra columns are carried through to the mention-level output.
-Labels are grouped by a trivial-variant key (case, Unicode, Greek letters, punctuation and spacing), so
-`TNF-α` and `TNF alpha` are normalized once.
+Each entity has one CSV file with one row per mention; the profile names the columns. Extra columns are carried
+through to the mention-level output. Labels are grouped by a trivial-variant key (case, Unicode, Greek letters,
+punctuation and spacing), so `TNF-α` and `TNF alpha` are normalized once.
 
-**`input/drug_mentions.csv`** (3,920 rows, one per extracted outcome)
+**`literature` profile:** `drug_mentions.csv` and `disease_mentions.csv`, each with `text` (the mention) and
+`doc_id` (any document identifier). No context is shown to GPT; add `context` columns in a copy of the profile to
+change that.
+
+**`ooc` profile** (`input/`):
+
+`drug_mentions.csv` (3,920 rows, one per extracted outcome)
 
 | column | required | meaning |
 |---|---|---|
@@ -67,7 +106,7 @@ Labels are grouped by a trivial-variant key (case, Unicode, Greek letters, punct
 | `dose`, `readout` | no | context shown to GPT (first 80 / 60 characters) |
 | `pmid`, `outcome_id`, `model_id` | no | carried through |
 
-**`input/disease_mentions.csv`** (890 rows, one per disease label of a model)
+`disease_mentions.csv` (890 rows, one per disease label of a model)
 
 | column | required | meaning |
 |---|---|---|
@@ -80,10 +119,9 @@ Labels are grouped by a trivial-variant key (case, Unicode, Greek letters, punct
 | `title` | no | paper title |
 | `pmid`, `model_id` | no | carried through |
 
-The context columns are shown to GPT as is, so for a new corpus they can be left empty or filled with whatever
-describes the label's setting.
-
 ## What each step does
+
+Steps marked *Stage* run only when the profile turns that stage on; the rest is the same for every profile.
 
 **Drugs** ([normalize/drugs.py](normalize/drugs.py))
 
@@ -96,9 +134,10 @@ describes the label's setting.
 3. Code accepts an agent without GPT when all registry hits agree and the standard name itself matched. Otherwise
    GPT picks one retrieved candidate or none. Agents with no match get one retry round of new search names.
 4. Each grounded compound is enriched with its RxNorm ingredient (checked to map back to the same PubChem
-   compound), ChEMBL ID, max clinical phase, mechanism and ATC levels 1–4. GPT then assigns one of 31 analysis
-   classes from that evidence (e.g. `anticancer: kinase inhibitor`, `analgesic / NSAID`, `toxin or environmental chemical`).
-5. Reviewed corrections from `config/overrides.json` are applied.
+   compound), ChEMBL ID, max clinical phase, mechanism and ATC levels 1–4.
+5. *Stage `drug_classes`:* GPT assigns one of 31 analysis classes from that evidence (e.g.
+   `anticancer: kinase inhibitor`, `analgesic / NSAID`, `toxin or environmental chemical`).
+6. Reviewed corrections from the profile's overrides file are applied.
 
 **Diseases** ([normalize/diseases.py](normalize/diseases.py))
 
@@ -108,16 +147,18 @@ describes the label's setting.
 2. Candidates come from the EBI Ontology Lookup Service in an order set by the condition type (diseases: MONDO,
    then EFO, then HP; processes: GO first). A unique exact label or exact synonym match is accepted in code. Other
    labels are decided by GPT among the candidates, with one retry round of new search names.
-3. Each cancer label also gets an OncoTree code, which GPT picks among OncoTree candidates.
-4. GPT sets a family for each grounded concept. The family must be the concept itself or one of its own ontology
-   ancestors, which code checks (triple-negative breast carcinoma → breast cancer). GPT also gives 1–2 disease
-   areas. Families that name the same entity in different ontologies are then merged.
-5. Reviewed family merges and per-label corrections from `config/overrides.json` are applied.
+3. *Stage `oncotree`:* each cancer label also gets an OncoTree code, which GPT picks among OncoTree candidates.
+4. *Stage `disease_family`:* GPT sets a family for each grounded concept. The family must be the concept itself or
+   one of its own ontology ancestors, which code checks (triple-negative breast carcinoma → breast cancer). GPT also
+   gives 1–2 disease areas. Families that name the same entity in different ontologies are then merged.
+5. Reviewed family merges and per-label corrections from the profile's overrides file are applied.
 
 GPT answers are validated against a JSON schema and per-item checks (for example, a chosen ID must be among the
 candidates). A failed batch gets one repair round and is then retried item by item.
 
 ## Output
+
+Row counts in parentheses are those of the bundled organ-on-chip run.
 
 | file | one row per | key columns |
 |---|---|---|
@@ -126,19 +167,26 @@ candidates). A failed batch gets one repair round and is then retried item by it
 | `drug_component_decisions.csv` | parsed agent (830) | `standard_name`, `forms`, `search_names`, `candidates` offered, chosen `ingredient_id`, `match`, `method`, `note` |
 | `drug_mentions_normalized.csv` | input row | input columns plus `norm_*` columns from the crosswalk |
 | `disease_label_crosswalk.csv` | unique disease label (267) | `condition_type`, `standard_name`, `qualifiers`, `ontology_id`, `ontology_label`, `disease_family`, `areas`, `oncotree_code`, `override` |
-| `disease_concepts.csv` | grounded concept (175) | `id`, `label`, `ancestors`, `family_name` as chosen by GPT, before the reviewed merges |
+| `disease_concepts.csv` | grounded concept (175) | `id`, `label`, `ancestors`, `family_name` as chosen by GPT, before the reviewed merges (only with `disease_family`) |
 | `disease_mentions_normalized.csv` | input row | input columns plus `norm_*` columns from the crosswalk |
 | `overrides_applied.csv` | reviewed correction | what changed, the reason, and `applied` or `label not found` |
 | `review_queue.csv` | flagged label | groundable agents without a registry match, low-confidence matches, conditions without an ontology match |
-| `summary.json` | run | counts, GPT calls and tokens, registry requests |
+| `summary.json` | run | profile, counts, GPT calls and tokens, registry requests |
 
 `ingredient_id` is the registry identifier (`CID:2244`, `RXCUI:…`, `HGNC:…`, `CHEBI:…`, `NCBITaxon:…`, `CHEMBL:…`).
 `ANTI:HGNC:…` marks an unnamed research antibody grouped by its verified target, and `LOCAL:<name>` marks an agent
 with no registry match. `method` records how each decision was made (`registry_exact_name`,
 `gpt_choice_among_registry_candidates`, `gpt_choice_after_retry_search`, `reviewed_override`, `ontology_exact_label`, …).
-List cells are JSON.
+List cells are JSON. Columns filled by a stage that the profile turns off (`analysis_class`, `oncotree_*`,
+`disease_family`, `areas`) are empty.
 
-## Reviewed corrections (`config/overrides.json`)
+## Benchmarks
+
+`python -m benchmarks run --split dev` builds pipeline inputs from public corpora, runs the pipeline with the
+`literature` profile and scores the returned IDs against the gold IDs after translating them into the gold
+vocabulary (MeSH, MEDIC). `python -m benchmarks list` shows the datasets. See [benchmarks/README.md](benchmarks/README.md).
+
+## Reviewed corrections (`profiles/ooc/overrides.json`)
 
 | section | entries | what it does |
 |---|---|---|

@@ -1,12 +1,18 @@
-"""Controlled vocabularies and prompts for drug and disease normalization.
+"""Controlled vocabularies and prompt templates for drug and disease normalization.
 
-Copied from the organ-chip project (step1_vocab.py, drug and disease sections only). The prompt text is kept
-byte-identical so the cached GPT answers in cache/llm stay valid. Identifiers always come from registries
-(ontology_clients.Registry); the prompts only parse labels, propose search names, choose among retrieved
-candidates, or place a grounded concept into a roll-up level. Bump PROMPT_VERSION when a prompt changes so
-cached answers are not reused.
+Identifiers always come from registries (ontology_clients.Registry); the prompts only parse labels, propose search
+names, choose among retrieved candidates, or place a grounded concept into a roll-up level.
+
+The templates carry <<slot>> markers for the wording that depends on where the labels come from; a profile
+(profiles/<name>/profile.json, "wording") fills them, and render_prompts() returns the finished prompts. The
+organ-on-chip profile fills them with the original organ-chip text, so its prompts are byte-identical to the ones the
+cached GPT answers in cache/llm were made with. Cached answers are keyed on the finished prompt text, so a profile with
+other wording gets its own answers. Bump PROMPT_VERSION when a template changes so cached answers are not reused.
 """
+from types import SimpleNamespace
+
 PROMPT_VERSION = '2026-10-01.1'
+SLOTS = ('drug_intro', 'drug_roles', 'disease_intro', 'source')
 
 COMMON_RULES = """General rules:
 - Work only from the label and the context given. Do not use outside facts about the specific paper.
@@ -25,13 +31,9 @@ DRUG_RELATIONS = ['single', 'combination', 'sequential', 'alternatives', 'none']
 # form_qualifier below includes "isomer", and "acetate"-type words can be esters, so single enantiomers and esters can
 # lose their name here; DRUG_ADJUDICATE says the opposite. Changing this text re-parses every drug label (cache miss).
 # The affected labels are corrected in config/overrides.json; re-check them whenever this prompt changes.
-DRUG_PROPOSE = f"""You normalize intervention labels extracted from organ-on-chip research papers.
-For each label decide what was applied to the experimental model and split it into its agents.
+DRUG_PROPOSE = f"""<<drug_intro>>
 
-role:
-- treatment: anything applied to test its effect (drugs, toxicants, cytokines, cells, microbes, radiation, shear, hypoxia, nutrients).
-- control: vehicle, untreated, medium only, DMSO only, sham, baseline, no treatment.
-- not_an_intervention: the label is a model comparison or characterization (e.g. "chip vs static", "healthy vs diseased", "time course"), not an applied agent.
+<<drug_roles>>
 relation: single | combination (applied together) | sequential (pretreatment then treatment) | alternatives (agents tested separately but listed together) | none (control / not an intervention).
 components (empty for control and not_an_intervention unless a real agent is named): one entry per agent with
 - text: the agent as written.
@@ -44,7 +46,7 @@ components (empty for control and not_an_intervention unless a real agent is nam
 Doses are context only; never put doses in names.
 {COMMON_RULES}"""
 
-DRUG_ADJUDICATE = f"""You verify database matches for intervention components from organ-on-chip papers.
+DRUG_ADJUDICATE = f"""You verify database matches for intervention components from <<source>>.
 For each item you get the component as parsed (text, kind, standard_name) and candidates retrieved from
 PubChem (parent compound), RxNorm, ChEBI, ChEMBL, HGNC or NCBI Taxonomy.
 Choose the single candidate that denotes the same agent, or null if none does.
@@ -78,7 +80,7 @@ DRUG_CLASSES = [
     'microorganism or virus', 'nanomaterial, particle or extracellular vesicle', 'physical or culture condition',
     'nucleic acid or gene modulation', 'other']
 
-DRUG_CLASSIFY = f"""Assign each grounded intervention agent from organ-on-chip papers to one analysis class.
+DRUG_CLASSIFY = f"""Assign each grounded intervention agent from <<source>> to one analysis class.
 Use the registry evidence given (ATC classes, ChEMBL mechanism, max clinical phase, kind). Rules:
 - Approved or clinical drugs go to their therapeutic class even when a paper used them as a toxicant
   (acetaminophen -> analgesic / NSAID; doxorubicin -> anthracycline; cisplatin -> platinum compound).
@@ -96,7 +98,7 @@ DISEASE_AREAS = ['cancer', 'cardiovascular', 'liver and biliary', 'kidney and ur
                  'musculoskeletal', 'skin', 'eye', 'blood and hematologic', 'reproductive and pregnancy',
                  'genetic and developmental', 'other or multi-system']
 
-DISEASE_PROPOSE = f"""You normalize disease and condition labels describing what an organ-on-chip model represents.
+DISEASE_PROPOSE = f"""<<disease_intro>>
 Classify each label and propose standard names for ontology lookup (MONDO for diseases; EFO/HP/GO for injuries,
 phenotypes and processes).
 condition_type:
@@ -124,7 +126,7 @@ affected_organ: the organ affected (for injuries, processes and diseases), else 
 cancer_primary_site and cancer_histology: for cancer only (e.g. "breast", "carcinoma"); else null.
 {COMMON_RULES}"""
 
-ONTOLOGY_ADJUDICATE = f"""You verify ontology matches for {{what}} from organ-on-chip papers.
+ONTOLOGY_ADJUDICATE = f"""You verify ontology matches for {{what}} from <<source>>.
 For each item you get the label, its parsed standard name, context and candidate terms retrieved from {{sources}}.
 Choose the candidate that denotes the same concept, or null if none does.
 match: exact (same concept) | synonym (same concept, different wording) | broader (candidate is a parent concept; use
@@ -170,3 +172,23 @@ non-cancer, or an organ-specific disease with a generic process (liver fibrosis 
 is not a disease).
 {COMMON_RULES}"""
 
+
+
+TEMPLATES = ('DRUG_PROPOSE', 'DRUG_ADJUDICATE', 'DRUG_RETRY', 'DRUG_CLASSIFY', 'DISEASE_PROPOSE', 'ONTOLOGY_ADJUDICATE',
+             'ONTOLOGY_RETRY', 'DISEASE_HIERARCHY', 'DISEASE_FAMILY_CONSOLIDATE')
+
+
+def render_prompts(wording):
+    """The finished prompts for one profile's wording ({slot: text} for every name in SLOTS)."""
+    missing = [k for k in SLOTS if not isinstance(wording.get(k), str)]
+    if missing:
+        raise ValueError(f'profile wording is missing {missing}')
+    out = {}
+    for name in TEMPLATES:
+        text = globals()[name]
+        for k in SLOTS:
+            text = text.replace(f'<<{k}>>', wording[k])
+        if '<<' in text:
+            raise ValueError(f'{name}: unfilled slot in {text[text.index("<<"):][:40]!r}')
+        out[name] = text
+    return SimpleNamespace(**out)

@@ -108,14 +108,19 @@ class Groups:
 
 
 class Ctx:
-    """Run context: output folder, registry client, GPT runner, reviewed overrides and the review queue."""
+    """Run context: profile and its prompts, output folder, registry client, GPT runner, reviewed overrides and the
+    review queue. `overrides` replaces the profile's overrides file when given."""
 
-    def __init__(self, root, out, cache, workers, overrides):
+    def __init__(self, root, out, cache, workers, profile, overrides=None):
+        self.profile = profile
+        self.prompts = profile.prompts
         self.out = Path(out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.reg = Registry(Path(cache) / 'http')
         self.llm = LLMRunner(Path(root) / 'api_env.yaml', Path(cache) / 'llm', self.out / 'llm_requests', workers=workers)
-        self.overrides = json.loads(Path(overrides).read_text()) if Path(overrides).exists() else {}
+        path = Path(overrides) if overrides else profile.overrides
+        self.overrides_path = path if path and path.exists() else None
+        self.overrides = json.loads(path.read_text()) if self.overrides_path else {}
         self.review = []  # rows for review_queue.csv
 
     def flag(self, entity, key, label, reason, detail=''):
@@ -137,7 +142,7 @@ RETRY_SCHEMA = obj(key=S(), search_names=arr(S()))
 
 
 def apply_label_overrides(cfg, entity, labels):
-    """Reviewed per-label corrections ('overrides' in config/overrides.json) for one entity, matched by raw label.
+    """Reviewed per-label corrections ('overrides' in the profile's overrides file) for one entity, matched by raw label.
 
     Each entry: {"entity", "label", "set": {field: value}, "reason"}. The crosswalk row gets the new values and an
     'override' column with the reason."""

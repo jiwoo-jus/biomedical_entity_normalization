@@ -23,31 +23,33 @@ Each configuration adds one change to the one before it:
 | step 2 | `facets` disease scheme (kind, neoplastic, etiology); all ontologies searched | independent disease attributes instead of one class |
 | step 3 | MeSH searched first for diseases; MeSH candidates and MeSH IDs for drugs | MeSH as target vocabulary |
 | step 4a | + `chemical_class` drug kind (`literature_mesh` profile) | class concepts such as "diuretics" |
-| step 4b | + sentence of each mention as context, one decision per name and document (`literature_mesh_context` profile) | context |
+| step 4b | + sentence of each mention as context, one decision per name and document | context |
+| step 5 | + MeSH as `disease_target` (more MeSH candidates, only MeSH exact matches accepted in code, MeSH-worded search names); stereoisomers and esters kept as distinct drugs; no counts in GPT items (`literature_mesh_context` profile as committed) | search and acceptance |
 
 ## F1 by configuration
 
 Mention-level F1, with unique-name F1 in brackets.
 
-| dataset | baseline | step 2 | step 3 | step 4a | step 4b |
-|---|---|---|---|---|---|
-| BC5CDR-chemical | 0.941 (0.915) | 0.941 (0.915) | 0.941 (0.920) | 0.971 (0.920) | **0.980 (0.944)** |
-| BioRED-chemical | 0.822 (0.807) | 0.822 (0.807) | 0.879 (0.832) | **0.929 (0.900)** | **0.929** (0.890) |
-| BC5CDR-disease | 0.625 (0.645) | 0.608 (0.641) | 0.659 (0.685) | 0.659 (0.685) | **0.676 (0.705)** |
-| NCBI Disease | 0.679 (0.662) | 0.729 (0.695) | 0.784 (0.729) | 0.784 (0.729) | **0.852 (0.749)** |
-| BioRED-disease | 0.667 (0.621) | 0.683 (0.633) | 0.804 **(0.710)** | 0.804 **(0.710)** | **0.817** (0.708) |
+| dataset | baseline | step 2 | step 3 | step 4a | step 4b | step 5 |
+|---|---|---|---|---|---|---|
+| BC5CDR-chemical | 0.941 (0.915) | 0.941 (0.915) | 0.941 (0.920) | 0.971 (0.920) | **0.980 (0.944)** | 0.971 (0.929) |
+| BioRED-chemical | 0.822 (0.807) | 0.822 (0.807) | 0.879 (0.832) | **0.929 (0.900)** | **0.929** (0.890) | 0.927 (0.878) |
+| BC5CDR-disease | 0.625 (0.645) | 0.608 (0.641) | 0.659 (0.685) | 0.659 (0.685) | 0.676 (0.705) | **0.766 (0.721)** |
+| NCBI Disease | 0.679 (0.662) | 0.729 (0.695) | 0.784 (0.729) | 0.784 (0.729) | **0.852 (0.749)** | 0.849 (0.736) |
+| BioRED-disease | 0.667 (0.621) | 0.683 (0.633) | 0.804 **(0.710)** | 0.804 **(0.710)** | **0.817** (0.708) | 0.807 (0.712) |
+| mean of five | 0.747 (0.730) | 0.757 (0.738) | 0.813 (0.775) | 0.829 (0.789) | 0.851 (0.799) | **0.864** (0.795) |
 
 Step 2 changes only diseases, so its drug scores repeat the baseline. Step 4a changes only drugs.
 
-## Final configuration (`literature_mesh_context`)
+## Current configuration (`literature_mesh_context`, step 5)
 
 | dataset | mentions | P | R | F1 | correct | wrong | no_crosswalk | no_prediction |
 |---|---|---|---|---|---|---|---|---|
-| BC5CDR-chemical | 915 | 0.990 | 0.971 | 0.980 | 888 | 4 | 5 | 18 |
-| BioRED-chemical | 496 | 0.944 | 0.915 | 0.929 | 454 | 14 | 13 | 15 |
-| BC5CDR-disease | 521 | 0.685 | 0.668 | 0.676 | 348 | 73 | 87 | 13 |
-| NCBI Disease | 371 | 0.877 | 0.828 | 0.852 | 307 | 22 | 21 | 21 |
-| BioRED-disease | 354 | 0.835 | 0.799 | 0.817 | 283 | 27 | 29 | 15 |
+| BC5CDR-chemical | 915 | 0.979 | 0.964 | 0.971 | 882 | 10 | 9 | 14 |
+| BioRED-chemical | 496 | 0.936 | 0.917 | 0.927 | 455 | 18 | 13 | 10 |
+| BC5CDR-disease | 521 | 0.781 | 0.752 | 0.766 | 392 | 76 | 34 | 19 |
+| NCBI Disease | 371 | 0.864 | 0.836 | 0.849 | 310 | 28 | 21 | 12 |
+| BioRED-disease | 354 | 0.824 | 0.791 | 0.807 | 280 | 26 | 34 | 14 |
 
 ## What each change did
 
@@ -66,32 +68,44 @@ Step 2 changes only diseases, so its drug scores repeat the baseline. Step 4a ch
 
   The prompt now tells GPT to use the sentence only to expand abbreviations and read ambiguous names, and to keep the
   level of detail the label itself has. The table shows that version.
+- **Step 5 (MeSH as target):** aimed at diseases that went to a non-MeSH term although MeSH has the concept. Before,
+  code accepted an exact label match in a lower-ranked ontology, so "toxicity" became EFO "toxicity" because MeSH
+  has no concept with that exact name. Now only MeSH exact matches are accepted in code, MeSH gets 10 candidate slots
+  with deeper search, and the prompt asks for one MeSH-worded search name.
+  - BC5CDR-disease rose from 0.676 to 0.766: 49 mentions became correct, 5 became wrong. Examples: "toxicity" → Drug-Related
+    Side Effects and Adverse Reactions (41 of 63 mentions now), "decreased renal function" → Renal Insufficiency.
+  - Across the three disease sets, decisions whose gold concept was not among the candidates fell from 158 to 125 (of
+    673).
+  - The other datasets moved by 0.01 or less in both directions, from a few names whose single decision changed
+    (for example "NMDA", "NaCl" and "neurotoxicity" got worse; "APC", "DVP" and "inflammatory" got better). Mean
+    mention F1 rose from 0.851 to 0.864; mean unique-name F1 stayed level (0.799 → 0.795).
+  - The same step keeps stereoisomers and esters as their own drugs and leaves counts out of the GPT items, so the same
+    name gets the same cached answer in any sample. Neither changed the scores noticeably on these samples.
 
-## Remaining errors in the final configuration
+## Remaining errors in the current configuration
 
-- **BC5CDR-disease follows corpus conventions.**
-  - "toxicity" (48 mentions) is annotated as Drug-Related Side Effects and Adverse Reactions.
-  - "dyskinesia" (19) is annotated as Dyskinesia, Drug-Induced.
-  - "hypersensitivity" (6) is annotated as Drug Hypersensitivity.
-
-  The pipeline returns the general concept for these. That accounts for most of the gap to the other disease sets.
-- **Unresolved abbreviations:** "NMDA" and "NDMA" (BC5CDR-chemical), "APC" (NCBI Disease) and "DVP" (BioRED-chemical)
-  get no prediction even with the sentence.
-- **Wrong level of detail:** examples are "hereditary breast cancer" → hereditary breast carcinoma, where the gold is
-  the hereditary syndrome, and "depsipeptide" → romidepsin, where the gold is the class.
-- **No route into MeSH:** some correct-looking HP, EFO and GO concepts cannot be translated, such as "decreased renal
-  function" and "hyperactivity". These are counted as `no_crosswalk`.
-- **Search, not selection, is the main source of disease errors.** At step 3, the gold MeSH concept was absent from
-  the recorded candidates for 114 of 143 unique disease names that were not correct. Only 29 were wrong choices among
-  correct candidates.
+- **BC5CDR-disease follows corpus conventions.** It annotates many general terms with their drug-induced MeSH
+  concept: "dyskinesia" (19 mentions) → Dyskinesia, Drug-Induced; "hypersensitivity" (8) → Drug Hypersensitivity;
+  "toxicity" → Drug-Related Side Effects and Adverse Reactions (22 of 63 mentions still miss it, going to EFO
+  "toxicity" or MeSH "Poisoning"). The pipeline returns the general concept.
+- **Abbreviations:** "NMDA" (12 mentions in BC5CDR-chemical) is either not resolved or resolved to the NMDA receptor;
+  "NaCl" gets no prediction.
+- **Wrong level of detail:** "hereditary breast cancer" → Breast Cancer, Familial (the gold is the hereditary syndrome
+  or, in other abstracts, Breast Neoplasms) and "depsipeptide" → romidepsin (the gold is the class).
+- **No MeSH concept chosen:** for some names GPT still prefers an HP or EFO term that has no route into MeSH, such as
+  "hyperactivity" and "neurotoxicity" (7 mentions each in BioRED-disease).
+- **Search is still the main source of disease errors.** Of 192 disease decisions that were not correct, the gold
+  concept was not among the (up to 24) recorded candidates in 125; 67 were wrong choices among candidates that
+  included the gold concept.
 
 ## Caveats
 
 - **Sample size and variance:** each dataset contributes only 150 names. Each name is decided once, so one changed
   GPT answer moves every mention of that name. For example, "heparin" (48 mentions) flipped between two runs.
   Differences of 0.02–0.04 between configurations can be noise. The unique-name scores are less sensitive to this.
-- **Tuned on these samples:** the step 4b prompt was revised after looking at errors in this same sample, so its
-  scores here are optimistic. The test split has not been used.
+- **Tuned on these samples:** the step 4b prompt and the step 5 search hint (which names MeSH wordings such as
+  "drug toxicity") were written after looking at errors in this same sample, so their scores here are optimistic.
+  The test split has not been used.
 - **What the drug sets cover:** about 80–84% of chemical mentions are small molecules. Monoclonal antibodies do not
   occur, and therapeutic proteins and peptides are rare. BioRED annotates proteins such as insulin and TNF-α as genes,
   so they are not in its chemical set. These benchmarks therefore do not test how the pipeline grounds proteins,
@@ -110,6 +124,7 @@ GPT cost of the runs above:
 | step 3 | $1.37 |
 | step 4a | $0.69 + $0.20 (rerun) |
 | step 4b | $2.95 + $2.67 (rerun) |
+| step 5 | $3.47 |
 
 ## Reproduce
 

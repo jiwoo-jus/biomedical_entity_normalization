@@ -18,36 +18,53 @@ from __future__ import annotations
 from collections import defaultdict
 
 from . import prompts as V
-from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, item_id, pmap, pre_key,
-                     short, write_csv)
+from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, gpt_view, item_id, pmap,
+                     pre_key, short, write_csv)
 from .entity_llm import S, arr, enum, nullable, obj
 from .profiles import ONTOLOGY_NAMES
 
 
 # ============================================================================= ONTOLOGY GROUNDING (shared)
-def ontology_candidates(reg, names, ontologies):
-    """Candidates per ontology in priority order, so lower-priority ontologies cannot crowd out the preferred one."""
+TARGET_SLOTS, TARGET_ROWS, TARGET_NAMES, TARGET_CAP = 10, (5, 10), 6, 24  # search depth for the target ontology
+
+
+def ontology_candidates(reg, names, ontologies, target=None):
+    """Candidates per ontology in priority order, so lower-priority ontologies cannot crowd out the preferred one.
+    With a target ontology (profile grounding.disease_target), it is searched with more names and rows and keeps
+    TARGET_SLOTS candidates; the other ontologies share the rest."""
     out = {}
-    per = 16 if len(ontologies) == 1 else max(4, 16 // len(ontologies))
+    if target in ontologies:
+        others = len(ontologies) - 1
+        per_onto = {o: TARGET_SLOTS if o == target else max(3, (TARGET_CAP - TARGET_SLOTS) // max(others, 1)) for o in ontologies}
+        depth = {o: (TARGET_NAMES, *TARGET_ROWS) if o == target else (4, 3, 6) for o in ontologies}
+        cap = TARGET_CAP
+    else:
+        per = 16 if len(ontologies) == 1 else max(4, 16 // len(ontologies))
+        per_onto, depth = dict.fromkeys(ontologies, per), dict.fromkeys(ontologies, (4, 3, 6))
+        cap = 16 if len(ontologies) == 1 else 20
     for onto in ontologies:
         got = {}
-        for n in dedupe(names)[:4]:
-            for h in reg.ols_search(n, [onto], rows=3, exact=True) + reg.ols_search(n, [onto], rows=6):
+        n_names, exact_rows, rows = depth[onto]
+        for n in dedupe(names)[:n_names]:
+            for h in reg.ols_search(n, [onto], rows=exact_rows, exact=True) + reg.ols_search(n, [onto], rows=rows):
                 got.setdefault(h['id'], {'id': h['id'], 'label': h['label'], 'synonyms': h['synonyms'][:5], 'definition': short(h['definition'], 140),
                                          '_all_synonyms': h['synonyms']})  # matching uses all synonyms; GPT sees five
-        out.update(list(got.items())[:per])
-    return list(out.values())[:16 if len(ontologies) == 1 else 20]
+        out.update(list(got.items())[:per_onto[onto]])
+    return list(out.values())[:cap]
 
 
-def ground_ontology(ctx, task, terms, what, sources, extra=''):
+def ground_ontology(ctx, task, terms, what, sources, extra='', target=None):
     """terms: {key: {label, standard_name, search_names, context, ontologies}} -> {key: decision}.
 
     Exact label (then unique exact synonym) matches are accepted in code; everything else is chosen by GPT
-    among retrieved candidates, with one retry round of new search names for unmatched terms."""
+    among retrieved candidates, with one retry round of new search names for unmatched terms. With a target
+    ontology, only its exact matches are accepted in code, and all candidates are recorded (otherwise the first 8)."""
     reg, llm = ctx.reg, ctx.llm
     cands, out = {}, {}
+    keep = TARGET_CAP if target else 8
     keys = [k for k, t in terms.items() if t['ontologies'] and t['standard_name']]
-    found = pmap(lambda k: ontology_candidates(reg, [terms[k]['standard_name'], *terms[k]['search_names']], terms[k]['ontologies']), keys)
+    found = pmap(lambda k: ontology_candidates(reg, [terms[k]['standard_name'], *terms[k]['search_names']], terms[k]['ontologies'],
+                                               target), keys)
     for k, c in zip(keys, found):
         t = terms[k]
         cands[k] = c
@@ -55,7 +72,7 @@ def ground_ontology(ctx, task, terms, what, sources, extra=''):
         # label or synonym match decides, so a phenotype term never displaces an equally named disease term.
         cands[k].sort(key=lambda c: t['ontologies'].index(c['id'].split(':')[0].lower()))
         targets = {pre_key(t['standard_name']), pre_key(t['label'])}
-        for onto in t['ontologies']:
+        for onto in ([target] if target in t['ontologies'] else t['ontologies']):
             pool = [c for c in cands[k] if c['id'].lower().startswith(onto + ':')]
             by_label = [c for c in pool if pre_key(c['label']) in targets]
             by_syn = [c for c in pool if any(pre_key(s) in targets for s in c['_all_synonyms'])]
@@ -85,20 +102,21 @@ def ground_ontology(ctx, task, terms, what, sources, extra=''):
         names = llm.run(task + '_retry_names', V.PROMPT_VERSION, ctx.prompts.ONTOLOGY_RETRY.format(what=what, sources=sources), retry,
                         RETRY_SCHEMA, batch_size=25)
         todo = []
-        found = pmap(lambda it: ontology_candidates(reg, names[it['key']]['search_names'], terms[it['key']]['ontologies']), retry)
+        found = pmap(lambda it: ontology_candidates(reg, names[it['key']]['search_names'], terms[it['key']]['ontologies'], target),
+                     retry)
         for it, new in zip(retry, found):
             new = [c for c in new if c['id'] not in {x['id'] for x in cands[it['key']]}]
             if new:
-                cands[it['key']] = (cands[it['key']] + new)[:20]
+                cands[it['key']] = (cands[it['key']] + new)[:TARGET_CAP if target else 20]
                 todo.append(it['key'])
         take(llm.run(task + '_adjudicate_retry', V.PROMPT_VERSION, system, adj_items(todo), ADJ_SCHEMA, batch_size=12,
                      check=check_choice), 'gpt_choice_after_retry_search')
     for k, d in out.items():
-        d['candidates'] = [f'{c["id"]} {c["label"]}' for c in cands.get(k, [])][:8]
+        d['candidates'] = [f'{c["id"]} {c["label"]}' for c in cands.get(k, [])][:keep]
     for k in terms:
         if k not in out:
             out[k] = {'id': '', 'label': '', 'match': 'none', 'confidence': '', 'method': 'no_ontology_match' if terms[k]['ontologies'] else 'not_groundable',
-                      'candidates': [f'{c["id"]} {c["label"]}' for c in cands.get(k, [])][:8]}
+                      'candidates': [f'{c["id"]} {c["label"]}' for c in cands.get(k, [])][:keep]}
     return out
 
 
@@ -210,10 +228,12 @@ def normalize_diseases(ctx, mentions):
             raise ValueError('tumor-origin items must be cancer')
 
     print(f'Diseases: {len(dz.g)} disease labels, {len(tu.g)} tumor-origin labels')
-    prop = llm.run('disease_propose', V.PROMPT_VERSION, system, items, schema, batch_size=20, check=check)
+    prop = llm.run('disease_propose', V.PROMPT_VERSION, system, gpt_view(items, prof.grounding['send_counts']), schema,
+                   batch_size=20, check=check)
     terms = {it['key']: {'label': it['label'], 'standard_name': prop[it['key']]['standard_name'], 'search_names': prop[it['key']]['search_names'],
                          'context': it['context'][:1], 'ontologies': disease_ontologies(prof, prop[it['key']])} for it in items}
-    ground = ground_ontology(ctx, 'disease', terms, 'disease and condition labels', sources, extra=extra)
+    target = prof.grounding['disease_target'] if prof.grounding['disease_scheme'] == 'facets' else None
+    ground = ground_ontology(ctx, 'disease', terms, 'disease and condition labels', sources, extra=extra, target=target)
     # Optional stages: OncoTree code for every cancer item; family among ontology ancestors and disease areas.
     onc, onc_by_code = assign_oncotree(ctx, items, prop) if prof.stages['oncotree'] else ({}, {})
     hier_items, hier = disease_families(ctx, items, prop, ground) if prof.stages['disease_family'] else ([], {})

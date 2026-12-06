@@ -76,10 +76,10 @@ documents every field). `--profile` also accepts a path to a profile folder or J
 
 | field | what it sets |
 |---|---|
-| `wording` | text for the prompt slots: `drug_intro` and `drug_roles` (start of the drug parse prompt), `disease_intro` (start of the disease prompt), `source` ("… from organ-on-chip papers") |
+| `wording` | text for the prompt slots: `drug_intro` and `drug_roles` (start of the drug parse prompt), `disease_intro` (start of the disease prompt), `source` ("… from organ-on-chip papers"), and optionally `drug_form_rule` (what counts as a removable drug form; the literature profiles keep stereoisomers and esters as their own drugs, the organ-on-chip rule does not) |
 | `inputs` | per entity: input file name, label column (`text`), grouping column (`group`, counted as studies), optional `source` column, and the `context` columns shown to GPT (`max_chars` for text, `max_items` for a JSON list) |
 | `vocabularies` | lists that replace the defaults: `drug_kinds` (agent kinds; `chemical_class` adds class concepts such as "diuretics"), `drug_classes` (classes of the `drug_classes` stage), `disease_areas` (areas of the `disease_family` stage) |
-| `grounding` | `disease_scheme` (`facets` or the organ-on-chip `condition_type`), `disease_ontologies` (searched for every disease label, in order of preference; `mondo`, `hp`, `efo`, `go`, `mesh`, `doid`, `ncit`), `reorder_by_kind`, `drug_sources` (`mesh`: MeSH candidates and MeSH IDs for compounds), `group_by` (`label`, or `label_and_group` for one decision per name and document) |
+| `grounding` | `disease_scheme` (`facets` or the organ-on-chip `condition_type`), `disease_ontologies` (searched for every disease label, in order of preference; `mondo`, `hp`, `efo`, `go`, `mesh`, `doid`, `ncit`), `reorder_by_kind`, `disease_target` (the ontology the profile wants IDs from, e.g. `mesh`: it gets more candidates, only its exact matches are accepted in code, and GPT is asked for one search name in its wording), `drug_sources` (`mesh`: MeSH candidates and MeSH IDs for compounds), `group_by` (`label`, or `label_and_group` for one decision per name and document), `send_counts` (send label counts and other spellings to GPT; on only for `ooc`, since they make the same label a new GPT item in every sample) |
 | `stages` | optional stages after identity grounding: `drug_classes`, `oncotree`, `disease_family` |
 | `overrides` | reviewed corrections file, relative to the profile folder, or `null` |
 | `default_input`, `default_output` | folders used without `--input` / `--output` |
@@ -186,9 +186,10 @@ Steps marked *Stage* run only when the profile turns that stage on; the rest is 
    If several candidates match there, or no ontology has a match, GPT decides among all candidates, with one retry
    round of new search names.
 
-   A lower-ranked ontology can therefore win when the higher-ranked ones have no exact match. In the benchmark
-   profile with MeSH first, "toxicity" was accepted as EFO "toxicity", because MeSH has no concept named
-   "toxicity"; the drug-related MeSH concept is found only under "drug toxicity".
+   A lower-ranked ontology can therefore win when the higher-ranked ones have no exact match: "toxicity" was accepted
+   as EFO "toxicity", because MeSH has no concept with that exact name (the drug-related MeSH concept is found under
+   "drug toxicity"). A profile with a `disease_target` avoids this: code then accepts exact matches in the target
+   ontology only, and every other label goes to GPT, which sees the target's candidates first.
 3. *Stage `oncotree`:* each cancer label also gets an OncoTree code, which GPT picks among OncoTree candidates.
 4. *Stage `disease_family`:* GPT sets a family for each grounded concept. The family must be the concept itself or
    one of its own ontology ancestors, which code checks (triple-negative breast carcinoma → breast cancer). GPT also

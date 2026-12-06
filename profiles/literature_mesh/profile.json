@@ -5,7 +5,8 @@
     "drug_intro": "You normalize chemical, drug and other agent names mentioned in biomedical literature.\nFor each label identify the agent or agents it names and split it into its agents.",
     "drug_roles": "role:\n- treatment: the label names one or more chemical, drug or biological agents, whatever their part in the text (given, measured, endogenous or only mentioned).\n- control: the label names only a vehicle, placebo or no treatment.\n- not_an_intervention: the label names no agent at all.",
     "disease_intro": "You normalize disease, disorder and phenotype mentions from biomedical literature.",
-    "source": "biomedical literature"
+    "source": "biomedical literature",
+    "drug_form_rule": "salt, hydrate, formulation or delivery form removed from the name (e.g. \"hydrochloride\", \"liposomal\"), else null. Stereoisomers (R-/S-, levo-/dextro-, (+)/(-)) and esters are distinct compounds, not forms: keep them in standard_name (S-ketamine -> esketamine; R-naproxen and prednisolone acetate stay as written)."
   },
   "inputs": {
     "drug": {
@@ -51,10 +52,12 @@
       "go"
     ],
     "reorder_by_kind": false,
+    "disease_target": "mesh",
     "drug_sources": [
       "mesh"
     ],
-    "group_by": "label"
+    "group_by": "label",
+    "send_counts": false
   },
   "stages": {
     "drug_classes": false,

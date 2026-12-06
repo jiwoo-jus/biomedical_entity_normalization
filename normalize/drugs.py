@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections import Counter
 
 from . import prompts as V
-from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, item_id, pmap, pre_key,
+from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, gpt_view, item_id, pmap, pre_key,
                      write_csv)
 from .entity_llm import S, arr, enum, nullable, obj
 
@@ -218,7 +218,8 @@ def normalize_drugs(ctx, mentions):
                 raise ValueError('empty standard_name')
 
     print(f'Drugs: {len(items)} unique labels')
-    prop = llm.run('drug_propose', V.PROMPT_VERSION, P.DRUG_PROPOSE, items, schema, batch_size=25, check=check)
+    prop = llm.run('drug_propose', V.PROMPT_VERSION, P.DRUG_PROPOSE, gpt_view(items, prof.grounding['send_counts']), schema,
+                   batch_size=25, check=check)
     cfg = ctx.overrides
     overrides = drug_parse_overrides(cfg.get('drug_parse_overrides', []), items, prop)
 

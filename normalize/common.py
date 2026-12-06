@@ -113,6 +113,15 @@ class Groups:
         return item_id(self.prefix, k) if k else None
 
 
+COUNT_FIELDS = ('other_variants', 'n_records', 'n_studies')
+
+
+def gpt_view(items, send_counts):
+    """Label items as sent to GPT. Without send_counts the corpus-dependent fields (other spellings and counts) are
+    left out, so the same label gets the same GPT item, and the same cached answer, in any sample or corpus."""
+    return items if send_counts else [{k: v for k, v in it.items() if k not in COUNT_FIELDS} for it in items]
+
+
 class Ctx:
     """Run context: profile and its prompts, output folder, registry client, GPT runner, reviewed overrides and the
     review queue. `overrides` replaces the profile's overrides file when given."""

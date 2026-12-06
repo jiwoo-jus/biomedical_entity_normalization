@@ -3,7 +3,9 @@
 A profile is a folder under profiles/ with a profile.json:
 
     name, description
-    wording         text for the prompt slots (prompts.SLOTS): where the labels come from
+    wording         text for the prompt slots: where the labels come from (drug_intro, drug_roles, disease_intro,
+                    source) and, optionally, drug_form_rule (what counts as a removable drug form; default
+                    prompts.LEGACY_FORM_RULE, the organ-on-chip rule)
     inputs          per entity ("drug", "disease"): input file name, the label column ("text"), the column that groups
                     mentions into documents or studies ("group"), optionally a "source" column (diseases: disease_modeled
                     or tumor_origin), and the context columns shown to GPT, each {"column", "max_chars"} for text or
@@ -16,8 +18,15 @@ A profile is a folder under profiles/ with a profile.json:
                                           of preference (default mondo, hp, efo, go; mesh is also available)
                       reorder_by_kind     facets scheme: move the ontology that suits the label's kind to the front
                                           (MONDO for diseases, HP for phenotypes, GO for processes); default true
+                      disease_target      facets scheme: the ontology the profile wants IDs from (e.g. 'mesh'); it
+                                          gets more candidate slots, only its exact matches are accepted in code
+                                          (other ontologies' matches go to GPT), and the prompt asks for a search
+                                          name in its wording; default none
                       drug_sources        extra candidate sources for drug agents: 'mesh' (MeSH descriptors and
                                           supplementary concepts through OLS); default none
+                      send_counts         send each label's counts and other spellings (n_records, n_studies,
+                                          other_variants) to GPT; they are part of the cache key, so the same label
+                                          in another sample is sent again. Default false; the ooc profile sends them
                       group_by            'label' (default): one decision per label; 'label_and_group': one decision
                                           per label within each group (document or study), so context can differ
     stages          optional stages after identity grounding: drug_classes (analysis class per ingredient), oncotree
@@ -44,7 +53,7 @@ ENTITIES = ('drug', 'disease')
 WORDING = ('drug_intro', 'drug_roles', 'disease_intro', 'source')
 ONTOLOGY_NAMES = {'mondo': 'MONDO', 'hp': 'HP', 'efo': 'EFO', 'go': 'GO', 'mesh': 'MeSH', 'doid': 'DOID', 'ncit': 'NCIT'}
 GROUNDING_DEFAULTS = {'disease_scheme': 'facets', 'disease_ontologies': ['mondo', 'hp', 'efo', 'go'], 'reorder_by_kind': True,
-                      'drug_sources': [], 'group_by': 'label'}
+                      'disease_target': None, 'drug_sources': [], 'group_by': 'label', 'send_counts': False}
 LEGACY_ONTOLOGY_PREFERENCE = 'Prefer MONDO terms for diseases, UBERON for anatomy, CL for cell types when equally good.'
 
 
@@ -85,7 +94,13 @@ def prompt_slots(wording, vocab, grounding):
                       f'processes, then this order: {", ".join(names)}.')
     else:
         preference = f'When candidates are equally good, prefer them in this order: {", ".join(names)}.'
+    target = grounding['disease_target']
     return {**{k: wording[k] for k in WORDING},
+            'drug_form_rule': wording.get('drug_form_rule', V.LEGACY_FORM_RULE),
+            'drug_candidate_sources': V.LEGACY_DRUG_SOURCES if 'mesh' not in grounding['drug_sources'] else
+                                      V.LEGACY_DRUG_SOURCES.replace(' or NCBI Taxonomy', ', NCBI Taxonomy or MeSH'),
+            'disease_search_hint': (V.TARGET_SEARCH_HINTS.get(target, f' Include at least one name in the wording '
+                                                                      f'{ONTOLOGY_NAMES[target]} uses.') if target else ''),
             'drug_kinds': str(vocab['drug_kinds']),
             'drug_kind_notes': ''.join(V.DRUG_KIND_NOTES.get(k, '') for k in vocab['drug_kinds']),
             'drug_adjudicate_notes': ''.join(V.DRUG_ADJUDICATE_NOTES[k] for k in ('chemical_class', 'mesh', 'chemical_class+mesh')
@@ -136,6 +151,8 @@ def load_profile(name_or_path):
     for k, allowed in checks.items():
         if grounding[k] not in allowed:
             raise ValueError(f'{path}: grounding.{k} must be one of {allowed}')
+    if grounding['disease_target'] and grounding['disease_target'] not in grounding['disease_ontologies']:
+        raise ValueError(f'{path}: grounding.disease_target must be one of disease_ontologies')
     bad = [o for o in grounding['disease_ontologies'] if o not in ONTOLOGY_NAMES]
     bad += [s for s in grounding['drug_sources'] if s not in ('mesh',)]
     if bad or not grounding['disease_ontologies']:

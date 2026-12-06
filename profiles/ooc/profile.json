@@ -121,7 +121,8 @@
   },
   "grounding": {
     "disease_scheme": "condition_type",
-    "group_by": "label"
+    "group_by": "label",
+    "send_counts": true
   },
   "stages": {
     "drug_classes": true,

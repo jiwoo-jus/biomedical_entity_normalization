@@ -20,9 +20,25 @@ Disease labels are classified in one of two schemes (profile "grounding.disease_
 from types import SimpleNamespace
 
 PROMPT_VERSION = '2026-10-01.1'
-SLOTS = ('drug_intro', 'drug_roles', 'disease_intro', 'source',  # profile wording
-         'drug_kinds', 'drug_kind_notes', 'drug_adjudicate_notes', 'drug_classes', 'disease_areas',  # filled from the profile
-         'disease_sources', 'ontology_preference')
+SLOTS = ('drug_intro', 'drug_roles', 'disease_intro', 'source', 'drug_form_rule',  # profile wording
+         'drug_kinds', 'drug_kind_notes', 'drug_adjudicate_notes', 'drug_candidate_sources', 'drug_classes',  # from the profile
+         'disease_areas', 'disease_sources', 'disease_search_hint', 'ontology_preference')
+
+# What counts as a removable form of a drug (wording "drug_form_rule"). The organ-on-chip prompt moves isomer words
+# into the form too (LEGACY_FORM_RULE), which can merge an enantiomer or ester into its parent; other profiles keep
+# stereoisomers and esters as their own compounds (DISTINCT_FORM_RULE).
+LEGACY_FORM_RULE = ('salt, hydrate, isomer, formulation or delivery form removed from the name (e.g. "hydrochloride", '
+                    '"liposomal"), else null.')
+DISTINCT_FORM_RULE = ('salt, hydrate, formulation or delivery form removed from the name (e.g. "hydrochloride", '
+                      '"liposomal"), else null. Stereoisomers (R-/S-, levo-/dextro-, (+)/(-)) and esters are distinct '
+                      'compounds, not forms: keep them in standard_name (S-ketamine -> esketamine; R-naproxen and '
+                      'prednisolone acetate stay as written).')
+LEGACY_DRUG_SOURCES = 'PubChem (parent compound), RxNorm, ChEBI, ChEMBL, HGNC or NCBI Taxonomy'
+# Search-name hint for a target ontology (grounding.disease_target), added to the facets disease prompt.
+TARGET_SEARCH_HINTS = {
+    'mesh': (' Include at least one name in MeSH wording: MeSH names tumors "<site> Neoplasms" and drug effects '
+             '"Drug-Induced <condition>" or "Drug-Related Side Effects and Adverse Reactions" (entry term "drug '
+             'toxicity").')}
 
 COMMON_RULES = """General rules:
 - Work only from the label and the context given. Do not use outside facts about the specific paper.
@@ -50,10 +66,10 @@ DRUG_ADJUDICATE_NOTES = {
 DRUG_ROLES = ['treatment', 'control', 'not_an_intervention']
 DRUG_RELATIONS = ['single', 'combination', 'sequential', 'alternatives', 'none']
 
-# KNOWN ISSUE (kept on purpose, see README "Known issues"):
-# form_qualifier below includes "isomer", and "acetate"-type words can be esters, so single enantiomers and esters can
-# lose their name here; DRUG_ADJUDICATE says the opposite. Changing this text re-parses every drug label (cache miss).
-# The affected labels are corrected in config/overrides.json; re-check them whenever this prompt changes.
+# KNOWN ISSUE (organ-on-chip profile only, kept on purpose, see NOTES "Known issues"): its form rule
+# (LEGACY_FORM_RULE) includes "isomer", and "acetate"-type words can be esters, so single enantiomers and esters can
+# lose their name; DRUG_ADJUDICATE says the opposite. The affected labels are corrected in profiles/ooc/overrides.json.
+# Other profiles use DISTINCT_FORM_RULE.
 DRUG_PROPOSE = f"""<<drug_intro>>
 
 <<drug_roles>>
@@ -62,7 +78,7 @@ components (empty for control and not_an_intervention unless a real agent is nam
 - text: the agent as written.
 - kind: one of <<drug_kinds>>. Use microbial_product for LPS, poly(I:C), bacterial toxins; mixture_or_extract for plant extracts, serum, conditioned medium, smoke; physical_or_culture_condition for radiation, shear stress, stretch, hypoxia, high glucose, temperature.<<drug_kind_notes>>
 - standard_name: the preferred generic name. Drugs: US generic name (USAN/INN as used in RxNorm, e.g. "acetaminophen" not "paracetamol"), base compound without salt, hydrate or formulation words. Proteins: common protein name (e.g. "tumor necrosis factor"). Antibodies: INN if named (e.g. "bevacizumab"), otherwise "anti-<target> antibody". Microbes: scientific name.
-- form_qualifier: salt, hydrate, isomer, formulation or delivery form removed from the name (e.g. "hydrochloride", "liposomal"), else null.
+- form_qualifier: <<drug_form_rule>>
 - search_names: 1-4 names for exact lookup in PubChem/RxNorm/ChEBI: the standard name first, then well-known synonyms or the research code; include the salt name if one was written.
 - gene_symbol: HGNC symbol of the protein for proteins/cytokines/growth factors/protein hormones, or of the antibody target (anti-PD-L1 -> CD274); else null.
 - organism: scientific name for microorganisms, viruses and microbe-derived products when stated or standard (LPS from E. coli -> "Escherichia coli"); else null.
@@ -71,7 +87,7 @@ Doses are context only; never put doses in names.
 
 DRUG_ADJUDICATE = f"""You verify database matches for intervention components from <<source>>.
 For each item you get the component as parsed (text, kind, standard_name) and candidates retrieved from
-PubChem (parent compound), RxNorm, ChEBI, ChEMBL, HGNC or NCBI Taxonomy.
+<<drug_candidate_sources>>.
 Choose the single candidate that denotes the same agent, or null if none does.
 - Judge whether the candidate is the active agent named by standard_name. Salt, hydrate, formulation, dye/fluorophore
   conjugate, labelled or nanoparticle-encapsulated forms are recorded separately as form qualifiers and still count as the
@@ -174,7 +190,7 @@ standard_name: the most specific name an ontology would contain for what the lab
   inheritance and causes that are part of a concept name; do not generalize ("hereditary breast cancer" stays).
   Metastatic cancers: name the primary cancer and put "metastatic" and the metastatic site in qualifiers.
 search_names: 1-4 names for exact ontology lookup (standard name first, then common synonyms, expanded abbreviations
-  and the label's own wording).
+  and the label's own wording).<<disease_search_hint>>
 qualifiers: stage, receptor status, resistance, metastatic status or severity words that are not part of standard_name.
 inducing_agent: the causative agent if stated in label or context; else null.
 affected_organ: the organ affected, else null.

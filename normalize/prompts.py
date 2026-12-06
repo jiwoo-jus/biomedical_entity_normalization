@@ -210,6 +210,22 @@ confidence: high | medium | low.
 {{extra}}
 {COMMON_RULES}"""
 
+# Used only by profiles with a target vocabulary (grounding.disease_target, or the 'mesh' drug source): after an ID
+# outside the target was chosen, find the target concept that is the same concept, if one was retrieved.
+TARGET_EQUIVALENT = f"""A concept has already been chosen for each item, but it is not from {{target}}, the vocabulary the
+results must use. For each item you get the label, the chosen concept (id, label, synonyms, definition when known)
+and candidates retrieved from {{target}}.
+Choose the {{target}} candidate that denotes what the label names, in the sense the chosen concept gives it, or null if
+none does. Use the chosen concept to tell which meaning the label has, not as the thing to match word for word.
+- Same concept means the same disease, finding, process or agent at the same level of detail; wording may differ
+  (HP "Hyperactivity" = MeSH "Hyperkinesis").
+- A gene record (HGNC) chosen for a protein agent stands for that protein, not for its gene or one of its subunits:
+  for the label "luteinizing hormone" with HGNC LHB, choose MeSH "Luteinizing Hormone", not "Luteinizing Hormone, beta
+  Subunit".
+- A broader concept, a narrower concept, a related concept or a whole class is not the same: choose null.
+match: exact | synonym | none. confidence: high | medium | low.
+{COMMON_RULES}"""
+
 ONTOLOGY_RETRY = f"""Earlier ontology searches found no matching concept for these {{what}}. Propose up to 4 different
 search names likely to match an ontology label or exact synonym in {{sources}} (more standard wording, broader
 standard concept, expanded abbreviations, British/American spelling). Return an empty list if the label cannot
@@ -246,7 +262,7 @@ is not a disease).
 
 
 TEMPLATES = ('DRUG_PROPOSE', 'DRUG_ADJUDICATE', 'DRUG_RETRY', 'DRUG_CLASSIFY', 'DISEASE_PROPOSE', 'DISEASE_PROPOSE_FACETS',
-             'ONTOLOGY_ADJUDICATE', 'ONTOLOGY_RETRY', 'DISEASE_HIERARCHY', 'DISEASE_FAMILY_CONSOLIDATE')
+             'ONTOLOGY_ADJUDICATE', 'ONTOLOGY_RETRY', 'DISEASE_HIERARCHY', 'DISEASE_FAMILY_CONSOLIDATE', 'TARGET_EQUIVALENT')
 
 
 def render_prompts(wording):

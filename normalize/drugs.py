@@ -87,6 +87,26 @@ def drug_candidates(reg, comp, extra_names=(), sources=()):
     return cands
 
 
+def mesh_equivalents(ctx, comps, cands, decision, enriched):
+    """'mesh' drug source: an agent grounded outside MeSH (PubChem, HGNC, ChEBI, …) with no MeSH ID from PubChem gets
+    the MeSH candidate GPT finds to be the same agent, as its mesh_id."""
+    todo = {}
+    for ck, d in decision.items():
+        cid = (d or {}).get('chosen_id') or ''
+        mesh = [c for c in cands[ck].values() if c['id'].startswith('MESH:')]
+        if cid and not cid.startswith('MESH:') and not enriched[ck].get('mesh_id') and mesh:
+            todo[ck] = mesh
+    if not todo:
+        return
+    items = [{'key': ck, 'label': comps[ck]['standard_name'], 'chosen': cands[ck].get(decision[ck]['chosen_id'],
+              {'id': decision[ck]['chosen_id']}), 'candidates': mesh} for ck, mesh in todo.items()]
+    res = ctx.llm.run('drug_target_equivalent', V.PROMPT_VERSION, ctx.prompts.TARGET_EQUIVALENT.format(target='MeSH'), items,
+                      ADJ_SCHEMA, batch_size=15, check=check_choice)
+    for ck, r in res.items():
+        if r['chosen_id']:
+            enriched[ck] = {**enriched[ck], 'mesh_id': r['chosen_id'][5:]}
+
+
 def primary_mesh(uis):
     """One MeSH UI from those linked to a compound: a descriptor if there is one."""
     return next((u for u in uis if u.startswith('D')), uis[0] if uis else '')
@@ -298,6 +318,8 @@ def normalize_drugs(ctx, mentions):
             return {'max_phase': m['max_phase'] or '', **atc_levels(reg, sorted({c[:5] for c in m['atc']}))} if m else {}
         return {}
     enriched = dict(zip(comps, pmap(enrich, comps)))
+    if 'mesh' in sources:
+        mesh_equivalents(ctx, comps, cands, decision, enriched)
     ingredients, comp_ing = {}, {}
     for ck, c in comps.items():
         d = decision.get(ck) or {'chosen_id': None, 'match': 'none', 'confidence': 'low', 'method': 'no_registry_candidate', 'note': ''}

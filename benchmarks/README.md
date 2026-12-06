@@ -21,6 +21,13 @@ code, see [WALKTHROUGH.md](WALKTHROUGH.md) or write one for any work folder:
 python -m benchmarks walkthrough --workdir benchmarks/runs/dev --mentions <mention_id>,<mention_id>
 ```
 
+To see why mentions were not correct (prediction broader or narrower than gold, drug-induced variant, not evaluable,
+no prediction) and how the score changes under other rules:
+
+```bash
+python -m benchmarks errors --workdir benchmarks/runs/dev --review benchmarks/not_evaluable_review.csv
+```
+
 `run` is three steps, which can also be run one at a time:
 
 ```bash

@@ -1,0 +1,61 @@
+dataset,mention,mentions,gold_ids,gold_names,pred_id,pred_label,judgment,cause,note
+bc5cdr_chemical,4-diphenylacetoxy-N-methylpiperidine-methiodide,1,C042375,"4-diphenylacetoxy-1,1-dimethylpiperidinium",CID:16051,4-diphenylacetoxy-N-methylpiperidine,wrong,,different compound (the gold is the methiodide salt)
+bc5cdr_chemical,benzisoxazole,1,C441200,"1,2-benzisoxazole",CHEBI:51549,benzisoxazole,same,3,"ChEBI record, no MeSH link; MeSH name is 1,2-benzisoxazole"
+bc5cdr_disease,toxicity,9,D064420,Drug-Related Side Effects and Adverse Reactions,EFO:0011061,toxicity,broader,,general toxicity; the gold is the drug-related concept
+bc5cdr_disease,myoclonic status,1,D009207,Myoclonus,HP:0032667,Myoclonic status epilepticus,narrower,,
+bc5cdr_disease,sexually dysfunctional,1,D020018,"Sexual Dysfunctions, Psychological",EFO:0006322,antidepressant-induced sexual dysfunction,narrower,,
+bc5cdr_disease,toxicity,1,D064420,Drug-Related Side Effects and Adverse Reactions,EFO:0011056,nephrotoxicity,narrower,,
+bc5cdr_disease,toxicity,1,D064420,Drug-Related Side Effects and Adverse Reactions,EFO:0007053,myelosuppression,narrower,,
+bc5cdr_disease,anxious behaviour,1,D001008,Anxiety Disorders,EFO:1001877,anxiety-like behavior,broader,,
+bc5cdr_disease,posttransplant lymphoproliferative disorder,1,D008232,Lymphoproliferative Disorders,MONDO:0019088,post-transplant lymphoproliferative disease,narrower,,
+bc5cdr_disease,injury to different regions of the kidney,1,D007674,Kidney Diseases,EFO:0009833,kidney injury,narrower,,
+bc5cdr_disease,glomerular damage,1,D007674,Kidney Diseases,HP:0100820,Glomerulopathy,narrower,,
+bc5cdr_disease,prostate adenocarcinomas,2,D011471,Prostatic Neoplasms,MONDO:0005082,prostate adenocarcinoma,narrower,,
+bc5cdr_disease,reduction of food intake,1,D000855,Anorexia,EFO:0009825,sign or symptom concerning food and fluid intake,wrong,,
+bc5cdr_disease,muscle damage,1,D009135,Muscular Diseases,MONDO:1015560,"muscle injury, non-human animal",wrong,,animal-only term
+bc5cdr_disease,renal injury,1,D058186,Acute Kidney Injury,EFO:0009833,kidney injury,broader,,
+bc5cdr_disease,colorectal adenomas,1,D015179,Colorectal Neoplasms,MONDO:0005484,colorectal adenoma,narrower,,
+bc5cdr_disease,hematologic toxicity,2,D006402,Hematologic Diseases,EFO:0011051,hematological toxicity,narrower,,
+bc5cdr_disease,urinary abnormalities,1,D001745,Urinary Bladder Diseases,HP:0000079,Abnormality of the urinary system,broader,,
+bc5cdr_disease,QTC prolongation,1,D008133,Long QT Syndrome,HP:0005184,Prolonged QTc interval,same,1,MeSH candidate retrieved; GPT did not accept it as the same concept
+bc5cdr_disease,ovarian failure,2,D010049,Ovarian Diseases,MONDO:0001889,ovarian dysfunction,narrower,,
+ncbi_disease,growth retardation,1,D006130,Growth Disorders,HP:0001510,Growth delay,same,2,MeSH concept not retrieved; HP term has no MeSH link
+ncbi_disease,thymic lymphoma,1,D013953,Thymus Neoplasms,MONDO:0000951,thymus lymphoma,narrower,,
+ncbi_disease,thymic lymphomas,1,D008223,Lymphoma,MONDO:0000951,thymus lymphoma,narrower,,
+ncbi_disease,restricted joint mobility,1,D007592,Joint Diseases,HP:0001387,Joint stiffness,narrower,,
+ncbi_disease,demyelination of the central nervous system,1,D020279,Hereditary Central Nervous System Demyelinating Diseases,HP:0007305,CNS demyelination,broader,,
+ncbi_disease,cerebral ALD,2,D000326,Adrenoleukodystrophy,MONDO:0010247,X-linked cerebral adrenoleukodystrophy,narrower,,
+ncbi_disease,Deficiency of terminal complement components,1,D007153,Immunologic Deficiency Syndromes,MONDO:0015700,immunodeficiency due to a late component of complement deficiency,narrower,,
+ncbi_disease,neisseria infections,1,D016870,Neisseriaceae Infections,HP:0005430,Recurrent Neisserial infections,narrower,,
+ncbi_disease,prostate carcinoma,2,D011471,Prostatic Neoplasms,MONDO:0005159,prostate carcinoma,narrower,,
+ncbi_disease,chondrodysplasias,1,D010009,Osteochondrodysplasias,MONDO:0022723,chondrodysplasia,same,2,MeSH concept not retrieved; MONDO term has no MeSH link
+ncbi_disease,combined subtotal deficiencies of C6 and C7,1,OMIM:612446 OMIM:610102,OMIM:612446; OMIM:610102,MONDO:0015700,immunodeficiency due to a late component of complement deficiency,broader,,
+ncbi_disease,Combined subtotal deficiency of C6 and C7,1,OMIM:612446 OMIM:610102,OMIM:612446; OMIM:610102,MONDO:0015700,immunodeficiency due to a late component of complement deficiency,broader,,
+ncbi_disease,iris hypoplasia,1,D007499,Iris Diseases,HP:0007676,Hypoplasia of the iris,narrower,,
+ncbi_disease,autosomal recessive disorder,2,D030342,"Genetic Diseases, Inborn",MONDO:0006025,autosomal recessive disease,narrower,,
+ncbi_disease,hereditary ovarian cancer,1,D061325,Hereditary Breast and Ovarian Cancer Syndrome,MONDO:0016248,familial ovarian cancer,broader,,
+ncbi_disease,autosomal dominant multisystem disorder,1,D030342,"Genetic Diseases, Inborn",MONDO:0000426,autosomal dominant disease,narrower,,
+ncbi_disease,inherited disorder of skeletal muscle,1,D009135 D030342,"Muscular Diseases; Genetic Diseases, Inborn",MONDO:0700223,hereditary skeletal muscle disorder,same,2,gold is two MeSH concepts combined
+biored_chemical,long chain fatty acids,1,D005227,Fatty Acids,CHEBI:15904,long-chain fatty acids,narrower,,
+biored_chemical,3-methyladenine,1,C025946,3-methyladenine,CID:135398661,3-methyladenine,same,3,no PubChem-MeSH link; PubChem title is the IUPAC name
+biored_chemical,3-MA,1,C025946,3-methyladenine,CID:135398661,3-methyladenine,same,3,no PubChem-MeSH link; PubChem title is the IUPAC name
+biored_chemical,cytochrome c,1,D045304,D045304,HGNC:19986,cytochrome c,same,3,HGNC gene record; gold ID is not in the CTD vocabulary
+biored_chemical,des Arg10 HOE 140,2,C078665,"HOE 140, desArg(10)-",CID:10079933,des-Arg10-icatibant,same,3,no PubChem-MeSH link; PubChem title has a typo (HOE I40)
+biored_chemical,des-Arg10HOE 140,1,C078665,"HOE 140, desArg(10)-",CID:10079933,des-Arg10-icatibant,same,3,no PubChem-MeSH link; PubChem title has a typo (HOE I40)
+biored_disease,ITD,3,C564766,Thyroid Dyshormonogenesis 1,MONDO:0043103,hypothyroidism due to iodide transport defect,same,2,MeSH concept not retrieved; MONDO term has a MedGen but no MeSH link
+biored_disease,syndromic orofacial cleft,1,D002972,Cleft Palate,HP:0000202,Orofacial cleft,broader,,
+biored_disease,intestine NETs,1,D007414,Intestinal Neoplasms,MONDO:0002995,"small intestine neuroendocrine tumor, well differentiated, low or intermediate grade",narrower,,
+biored_disease,intestinal grade (G) 1 NET,1,D007414,Intestinal Neoplasms,MONDO:0000540,small intestinal neuroendocrine tumor G1,narrower,,
+biored_disease,muscle injury,1,D009135,Muscular Diseases,MONDO:1015560,"muscle injury, non-human animal",wrong,,animal-only term
+biored_disease,malformed external ears,1,D004426,"Ear Deformities, Acquired",HP:0000356,Abnormality of the outer ear,broader,,
+biored_disease,pulmonary hypoplasia,1,D008171,Lung Diseases,MONDO:0800133,pulmonary hypoplasia,narrower,,
+biored_disease,colorectal adenocarcinoma,1,D015179,Colorectal Neoplasms,MONDO:0005008,colorectal adenocarcinoma,narrower,,
+biored_disease,Colorectal adenocarcinoma,1,D015179,Colorectal Neoplasms,MONDO:0005008,colorectal adenocarcinoma,narrower,,
+biored_disease,glomerular damage,1,D007674,Kidney Diseases,HP:0100820,Glomerulopathy,narrower,,
+biored_disease,Extrapyramidal symptom,1,D001480,Basal Ganglia Diseases,HP:0002071,Abnormality of extrapyramidal motor function,same,1,MeSH candidate retrieved; GPT did not accept it as the same concept
+biored_disease,acute myocardial infarction,1,D009203,Myocardial Infarction,MONDO:0004781,acute myocardial infarction,narrower,,
+biored_disease,GI toxicity,1,D005767,Gastrointestinal Diseases,EFO:0011050,gastrointestinal toxicity,narrower,,
+biored_disease,palpitation,1,D006331,Heart Diseases,HP:0001962,Palpitations,narrower,,
+biored_disease,neurotoxicity,7,D020258,Neurotoxicity Syndromes,EFO:0011057,neurotoxicity,same,1,MeSH candidate retrieved; GPT did not accept it as the same concept
+biored_disease,nephropathy,3,D007674,Kidney Diseases,HP:0000112,Nephropathy,same,2,MeSH concept not retrieved; HP term has no MeSH link
+biored_disease,Injury to the kidney,1,D058186,Acute Kidney Injury,EFO:0009833,kidney injury,broader,,

@@ -111,6 +111,8 @@ def ground_ontology(ctx, task, terms, what, sources, extra='', target=None):
                 todo.append(it['key'])
         take(llm.run(task + '_adjudicate_retry', V.PROMPT_VERSION, system, adj_items(todo), ADJ_SCHEMA, batch_size=12,
                      check=check_choice), 'gpt_choice_after_retry_search')
+    if target:
+        to_target(ctx, task, terms, out, cands, target)
     for k, d in out.items():
         d['candidates'] = [f'{c["id"]} {c["label"]}' for c in cands.get(k, [])][:keep]
     for k in terms:
@@ -118,6 +120,28 @@ def ground_ontology(ctx, task, terms, what, sources, extra='', target=None):
             out[k] = {'id': '', 'label': '', 'match': 'none', 'confidence': '', 'method': 'no_ontology_match' if terms[k]['ontologies'] else 'not_groundable',
                       'candidates': [f'{c["id"]} {c["label"]}' for c in cands.get(k, [])][:keep]}
     return out
+
+
+def to_target(ctx, task, terms, out, cands, target):
+    """Where GPT chose a concept outside the target ontology although target candidates were retrieved, ask which
+    target candidate is the same concept; if one is, it replaces the choice, and the first choice is kept as
+    first_choice_id."""
+    in_target = lambda cid: cid.split(':')[0].lower() == target
+    todo = {k: d for k, d in out.items() if d['id'] and not in_target(d['id']) and any(in_target(c['id']) for c in cands.get(k, []))}
+    if not todo:
+        return
+    clean = lambda c: {f: v for f, v in c.items() if f != '_all_synonyms'}
+    items = [{'key': k, 'label': terms[k]['label'],
+              'chosen': clean(next((c for c in cands[k] if c['id'] == d['id']), {'id': d['id'], 'label': d['label']})),
+              'candidates': [clean(c) for c in cands[k] if in_target(c['id'])]} for k, d in todo.items()]
+    system = ctx.prompts.TARGET_EQUIVALENT.format(target=ONTOLOGY_NAMES[target])
+    res = ctx.llm.run(task + '_target_equivalent', V.PROMPT_VERSION, system, items, ADJ_SCHEMA, batch_size=15, check=check_choice)
+    for k, r in res.items():
+        if r['chosen_id']:
+            d = out[k]
+            lab = next(c['label'] for c in cands[k] if c['id'] == r['chosen_id'])
+            d.update(first_choice_id=d['id'], first_choice_label=d['label'], id=r['chosen_id'], label=lab,
+                     method=d['method'] + '+target_equivalent')
 
 
 def prefetch_ancestors(reg, ids):
@@ -256,7 +280,9 @@ def normalize_diseases(ctx, mentions):
             'family_id': (h or {}).get('family_id', ''), 'disease_family': (h or {}).get('family_name', ''), 'areas': (h or {}).get('areas', []),
             'oncotree_code': o.get('chosen_id') or '', 'oncotree_name': ot.get('name', ''), 'oncotree_main_type': ot.get('mainType', ''),
             'oncotree_tissue': ot.get('tissue', ''), 'cancer_primary_site': p['cancer_primary_site'], 'cancer_histology': p['cancer_histology'],
-            'candidates': g['candidates']}
+            'candidates': g['candidates'],
+            **({'first_choice_id': g.get('first_choice_id', ''), 'first_choice_label': g.get('first_choice_label', '')}
+               if target else {})}
         if ctype(p) not in NO_FLAG_TYPES and not g['id']:
             ctx.flag('disease', it['key'], it['label'], 'no ontology match', f'{ctype(p)}; {p["standard_name"]}')
         elif g['confidence'] == 'low':

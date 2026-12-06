@@ -77,7 +77,7 @@ class Registry:
         tmp.replace(path)
         return body
 
-    # ---------------- OLS (MONDO, UBERON, CL, EFO, HP, GO, NCIT, ChEBI) ----------------
+    # ---------------- OLS (MONDO, UBERON, CL, EFO, HP, GO, NCIT, ChEBI, MeSH) ----------------
     def ols_search(self, q, ontologies, rows=8, exact=False):
         params = {'q': q, 'ontology': ','.join(ontologies), 'rows': rows, 'type': 'class',
                   'queryFields': 'label,synonym', 'fieldList': 'obo_id,label,synonym,ontology_name,description,is_obsolete'}
@@ -92,7 +92,13 @@ class Registry:
             prefix = d['obo_id'].split(':')[0].lower()
             if prefix not in ontologies:
                 continue
-            out.append({'id': d['obo_id'], 'label': d.get('label', ''), 'synonyms': (d.get('synonym') or [])[:40],
+            oid = d['obo_id']
+            if prefix == 'mesh':  # MeSH descriptors and supplementary concepts only (no qualifiers), as MESH:D000001
+                local = oid.split(':', 1)[1]
+                if not re.fullmatch(r'[CD]\d{6,9}', local):
+                    continue
+                oid = f'MESH:{local}'
+            out.append({'id': oid, 'label': d.get('label', ''), 'synonyms': (d.get('synonym') or [])[:40],
                         'definition': ((d.get('description') or [''])[0] or '')[:240]})
         return out
 
@@ -101,6 +107,8 @@ class Registry:
         prefix, local = obo_id.split(':', 1)
         if prefix == 'EFO':
             return f'http://www.ebi.ac.uk/efo/EFO_{local}'
+        if prefix == 'MESH':
+            return f'http://id.nlm.nih.gov/mesh/{local}'
         return f'http://purl.obolibrary.org/obo/{prefix}_{local}'
 
     def ols_term(self, obo_id):
@@ -150,6 +158,15 @@ class Registry:
         d = self.get(f'{PUBCHEM}/pug/compound/cid/{cid}/cids/JSON?cids_type=parent')
         cids = (d or {}).get('IdentifierList', {}).get('CID', [])
         return cids[0] if cids else cid
+
+    def pubchem_mesh(self, cid):
+        """MeSH UIs (D000001, C000001) of the MeSH records NCBI links to a PubChem compound."""
+        d = self.get(f'{EUTILS}/elink.fcgi?dbfrom=pccompound&db=mesh&linkname=pccompound_mesh&id={cid}&retmode=json') or {}
+        uids = [u for ls in d.get('linksets', []) for l in ls.get('linksetdbs', []) for u in l.get('links', [])][:10]
+        if not uids:
+            return []
+        s = (self.get(f'{EUTILS}/esummary.fcgi?db=mesh&retmode=json&id={",".join(map(str, uids))}') or {}).get('result', {})
+        return [s[u]['ds_meshui'] for u in s.get('uids', []) if s.get(u, {}).get('ds_meshui')]
 
     def pubchem_autocomplete(self, q):
         d = self.get(f'{PUBCHEM}/autocomplete/compound/{quote(q, safe="")}/json?limit=6')

@@ -1,0 +1,75 @@
+{
+  "name": "literature_mesh_context",
+  "description": "As 'literature_mesh', and GPT also sees the sentence each mention occurs in (input column 'sentence'). The same name in different documents gets separate decisions, so abbreviations and ambiguous names can be read in their own context.",
+  "wording": {
+    "drug_intro": "You normalize chemical, drug and other agent names mentioned in biomedical literature.\nFor each label identify the agent or agents it names and split it into its agents.\nEach label comes with the sentence it occurs in. Use the sentence only to expand abbreviations and to read ambiguous names. Normalize the agent the label itself names, whether the sentence describes it as given, measured, produced or only mentioned: a label that names an agent is a treatment with that agent as a component.",
+    "drug_roles": "role:\n- treatment: the label names one or more chemical, drug or biological agents, whatever their part in the text (given, measured, endogenous or only mentioned).\n- control: the label names only a vehicle, placebo or no treatment.\n- not_an_intervention: the label names no agent at all.",
+    "disease_intro": "You normalize disease, disorder and phenotype mentions from biomedical literature.\nEach label comes with the sentence it occurs in. Use the sentence only to expand abbreviations and to read ambiguous names. Normalize what the label itself names, at the label's own level of detail: do not narrow it to a more specific disease the sentence mentions (\"tumor\" in a lung cancer study stays tumor; \"carcinomas\" stays carcinoma).",
+    "source": "biomedical literature"
+  },
+  "inputs": {
+    "drug": {
+      "file": "drug_mentions.csv",
+      "text": "text",
+      "group": "doc_id",
+      "context": [
+        {
+          "column": "sentence",
+          "max_chars": 400
+        }
+      ]
+    },
+    "disease": {
+      "file": "disease_mentions.csv",
+      "text": "text",
+      "group": "doc_id",
+      "context": [
+        {
+          "column": "sentence",
+          "max_chars": 400
+        }
+      ]
+    }
+  },
+  "vocabularies": {
+    "drug_kinds": [
+      "small_molecule",
+      "peptide",
+      "protein",
+      "antibody",
+      "nucleic_acid",
+      "cell_therapy",
+      "microorganism",
+      "virus",
+      "vaccine",
+      "microbial_product",
+      "mixture_or_extract",
+      "extracellular_vesicles",
+      "nanomaterial",
+      "physical_or_culture_condition",
+      "other",
+      "chemical_class"
+    ]
+  },
+  "grounding": {
+    "disease_scheme": "facets",
+    "disease_ontologies": [
+      "mesh",
+      "mondo",
+      "hp",
+      "efo",
+      "go"
+    ],
+    "reorder_by_kind": false,
+    "drug_sources": [
+      "mesh"
+    ],
+    "group_by": "label_and_group"
+  },
+  "stages": {
+    "drug_classes": false,
+    "oncotree": false,
+    "disease_family": false
+  },
+  "overrides": null
+}

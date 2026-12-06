@@ -43,7 +43,7 @@ def load_predictions(out_dir, entity):
     for r in read_csv(out_dir / 'disease_mentions_normalized.csv'):
         oid = r.get('norm_ontology_id', '')
         preds[r['mention_id']] = {'pred_ids': [oid] if oid else [], 'pred_label': r.get('norm_ontology_label', ''),
-                                  'pred_type': r.get('norm_condition_type', '')}
+                                  'pred_type': r.get('norm_condition_type') or r.get('norm_kind', '')}
     return preds
 
 
@@ -57,13 +57,16 @@ def outcome(pred, gold, lenient=False):
     return ('correct', sorted({r for h in hit for r in mapped[h]})) if hit else ('wrong', [])
 
 
-def tally(rows, key='outcome'):
+def tally(rows, key='outcome', weights=None):
     """Counts and scores over scored mentions. With gold mentions as input, recall = accuracy = correct / all;
     precision = correct / mentions with a prediction (no_crosswalk counts as a prediction, so precision is not
-    flattered by untranslatable IDs)."""
-    c = Counter(r[key] for r in rows)
-    n = len(rows)
-    s = {'mentions': n, **{k: c.get(k, 0) for k in OUTCOMES}}
+    flattered by untranslatable IDs). weights: one per row (default 1), for unique-name scores."""
+    weights = weights or [1] * len(rows)
+    c = Counter()
+    for r, w in zip(rows, weights):
+        c[r[key]] += w
+    n = sum(weights)
+    s = {'mentions': round(n, 2), **{k: round(c.get(k, 0), 2) for k in OUTCOMES}}
     predicted = n - c['no_prediction']
     p = c['correct'] / predicted if predicted else 0.0
     r = c['correct'] / n if n else 0.0
@@ -137,11 +140,13 @@ def score(workdir, output=None, cache=ROOT / 'cache/http'):
     for ds in datasets:
         dr = [r for r in rows if r['dataset'] == ds]
         scored = [r for r in dr if r['status'] == 'scored']
-        uniq = {}
-        for r in scored:
-            uniq.setdefault((pre_key(r['input_text']), tuple(sorted(r['gold_ids']))), r)
+        # Unique names: each (name, gold) pair counts once. When its mentions got different outcomes (one decision per
+        # document with context), each outcome counts with its share of the pair's mentions.
+        size = Counter((pre_key(r['input_text']), tuple(sorted(r['gold_ids']))) for r in scored)
+        uniq_w = [1 / size[(pre_key(r['input_text']), tuple(sorted(r['gold_ids'])))] for r in scored]
         nil = [r for r in dr if r['status'] == 'nil']
-        s = {'split': dr[0]['split'] if dr else '', 'pipeline': tally(scored), 'pipeline_unique_names': tally(list(uniq.values())),
+        s = {'split': dr[0]['split'] if dr else '', 'pipeline': tally(scored),
+             'pipeline_unique_names': tally(scored, weights=uniq_w),
              'pipeline_lenient': tally(scored, 'outcome_lenient'),
              'hit_routes': dict(Counter('+'.join(r['hit_routes']) for r in scored if r['outcome'] == 'correct')),
              'nil_mentions': {'mentions': len(nil), 'abstained': sum(r['outcome'] == 'nil_abstained' for r in nil)},
@@ -169,7 +174,7 @@ def score(workdir, output=None, cache=ROOT / 'cache/http'):
             continue
         print(f'{ds:<16} {s["split"]:<6} {p["mentions"]:>6} {p["precision"]:>6.3f} {p["recall"]:>6.3f} {p["f1"]:>6.3f} '
               f'{p["accuracy_excluding_no_crosswalk"] or 0:>6.3f} {p["correct"]:>7} {p["wrong"]:>6} {p["no_crosswalk"]:>6} '
-              f'{p["no_prediction"]:>7} {lp["f1"]:>6.3f}   {u["f1"]:.3f} (n={u["mentions"]})')
+              f'{p["no_prediction"]:>7} {lp["f1"]:>6.3f}   {u["f1"]:.3f} (n={u["mentions"]:g})')
         for k, v in s.items():
             if k.startswith('reference_'):
                 print(f'  {k[10:]} (reference){"":<4} {v["mentions"]:>6}        {v["accuracy"]:>6.3f}   (recall; on detected spans {v["accuracy_on_detected"]})')

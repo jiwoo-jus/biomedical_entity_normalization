@@ -1,8 +1,9 @@
 """Build pipeline inputs and gold files for benchmark datasets.
 
 Writes into the work folder:
-    input/drug_mentions.csv, input/disease_mentions.csv   one row per mention: text, doc_id, mention_id
-                                                         (the columns of the 'literature' profile)
+    input/drug_mentions.csv, input/disease_mentions.csv   one row per mention: text, doc_id, mention_id, sentence
+                                                         (the columns of the 'literature' profiles; only the
+                                                         *_context profile shows the sentence to GPT)
     gold/gold_mentions.csv                               mention_id, dataset, split, doc_id, start, end, mention,
                                                          input_text, mention_type, gold_ids, status
     gold/references.csv                                  published system output on the same mentions, if any
@@ -21,7 +22,7 @@ from normalize.common import pre_key
 
 from .catalog import DATASETS
 from .data import member_text
-from .formats import READERS, abbreviations
+from .formats import READERS, abbreviations, sentence_at
 
 GOLD_FIELDS = ['mention_id', 'dataset', 'split', 'doc_id', 'start', 'end', 'mention', 'input_text', 'mention_type',
                'gold_ids', 'status']
@@ -44,7 +45,8 @@ def load_mentions(dataset, split, expand=False):
         out.append({'mention_id': f'{dataset}:{split}:{len(out) + 1:05d}', 'dataset': dataset, 'split': split,
                     'doc_id': a['doc_id'], 'start': a['start'], 'end': a['end'], 'mention': a['text'],
                     'input_text': abbr.get(a['doc_id'], {}).get(a['text'].strip(), a['text']), 'mention_type': a['type'],
-                    'gold_ids': a['ids'], 'status': status})
+                    'gold_ids': a['ids'], 'status': status,
+                    'sentence': sentence_at(docs.get(a['doc_id'], ''), a['start'], a['end'])})
     return out
 
 
@@ -95,9 +97,9 @@ def prepare(datasets, split, workdir, n_sample=0, seed=13, expand=False):
         refs += reference_rows(ds, split, rows)
     runnable = [g for g in gold if g['status'] != 'composite']
     for entity in ('drug', 'disease'):
-        rows = [{'text': g['input_text'], 'doc_id': g['doc_id'], 'mention_id': g['mention_id']}
+        rows = [{'text': g['input_text'], 'doc_id': g['doc_id'], 'mention_id': g['mention_id'], 'sentence': g['sentence']}
                 for g in runnable if DATASETS[g['dataset']]['entity'] == entity]
-        write_csv(workdir / f'input/{entity}_mentions.csv', rows, ['text', 'doc_id', 'mention_id'])
+        write_csv(workdir / f'input/{entity}_mentions.csv', rows, ['text', 'doc_id', 'mention_id', 'sentence'])
     write_csv(workdir / 'gold/gold_mentions.csv', gold, GOLD_FIELDS)
     write_csv(workdir / 'gold/references.csv', refs, ['mention_id', 'system', 'detected', 'pred_ids'])
     (workdir / 'gold/prepare.json').write_text(json.dumps(

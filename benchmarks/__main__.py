@@ -5,6 +5,7 @@
     python -m benchmarks run --datasets bc5cdr_chemical,ncbi_disease --split test --workdir benchmarks/runs/final
     python -m benchmarks prepare --split dev --sample 12 --workdir benchmarks/runs/smoke
     python -m benchmarks score --workdir benchmarks/runs/smoke
+    python -m benchmarks walkthrough --workdir benchmarks/runs/smoke   # real prompts and answers for a few mentions
 
 run = prepare, then `python run.py all --profile literature --input <workdir>/input --output <workdir>/output`, then
 score. The work folder defaults to benchmarks/runs/<split>. Use the dev split while improving the pipeline and the
@@ -22,12 +23,17 @@ sys.path.insert(0, str(ROOT))
 from benchmarks.catalog import DATASETS  # noqa: E402
 from benchmarks.prepare import prepare  # noqa: E402
 from benchmarks.score import score  # noqa: E402
+from benchmarks.walkthrough import walkthrough  # noqa: E402
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='python -m benchmarks', description=__doc__.split('\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     sub.add_parser('list', help='list the datasets')
+    wt = sub.add_parser('walkthrough', help='write real prompts, answers and decisions for a few mentions')
+    wt.add_argument('--workdir', type=Path, required=True)
+    wt.add_argument('--mentions', help='comma-separated mention_ids (default: four picked examples)')
+    wt.add_argument('--out', type=Path, help='output file (default <workdir>/WALKTHROUGH.md)')
     for name in ('prepare', 'run', 'score'):
         p = sub.add_parser(name)
         p.add_argument('--workdir', type=Path, help='work folder (default benchmarks/runs/<split>)')
@@ -48,6 +54,9 @@ def main(argv=None):
     if a.cmd == 'list':
         for k, d in DATASETS.items():
             print(f'{k:<16} {d["entity"]:<8} gold: {d["id_space"]:<14} splits: {",".join(d["splits"]):<15} {d["description"]}')
+        return
+    if a.cmd == 'walkthrough':
+        walkthrough(a.workdir, [m.strip() for m in a.mentions.split(',') if m.strip()] if a.mentions else None, a.out)
         return
     if a.cmd == 'score':
         if not a.workdir:

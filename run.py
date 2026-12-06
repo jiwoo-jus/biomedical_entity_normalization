@@ -31,12 +31,20 @@ DISEASE_COLS = ['label_key', 'condition_type', 'standard_name', 'qualifiers', 'd
                 'oncotree_name', 'oncotree_main_type', 'override']
 
 
-def attach(mentions, res, label_field, cols, prefix_of):
+def disease_cols(prof):
+    """Mention-level disease columns; the facets scheme has kind, neoplastic and etiology instead of condition_type."""
+    if prof.grounding['disease_scheme'] == 'condition_type':
+        return DISEASE_COLS
+    i = DISEASE_COLS.index('condition_type')
+    return DISEASE_COLS[:i] + ['kind', 'neoplastic', 'etiology'] + DISEASE_COLS[i + 1:]
+
+
+def attach(mentions, res, label_field, group_field, cols, prefix_of):
     """Input rows with the normalized columns of their label (matched by the same trivial-variant key)."""
     out = []
     for r in mentions:
         groups = prefix_of(r)
-        row = res['labels'].get(groups.key_of(r[label_field]) or '', {})
+        row = res['labels'].get(groups.key_of(r[label_field], r.get(group_field)) or '', {})
         out.append({**r, **{f'norm_{c}': row.get(c, '') for c in cols}})
     return out
 
@@ -70,7 +78,7 @@ def main(argv=None):
         res = normalize_drugs(ctx, mentions)
         overrides += res['overrides']
         write_csv(ctx.out / 'drug_mentions_normalized.csv',
-                  attach(mentions, res, prof.column('drug', 'text'), DRUG_COLS, lambda r: res['groups']))
+                  attach(mentions, res, prof.column('drug', 'text'), prof.column('drug', 'group'), DRUG_COLS, lambda r: res['groups']))
         summary['drug'] = {'mentions': len(mentions), 'labels': len(res['labels']), 'ingredients': len(res['ingredients']),
                            'ingredients_with_registry_id': sum(not i.startswith('LOCAL:') for i in res['ingredients'])}
         print(f'  drug done; LLM so far: {ctx.llm.usage["calls"]} calls, ${ctx.llm.cost()}; registry {ctx.reg.stats}', flush=True)
@@ -79,7 +87,7 @@ def main(argv=None):
         res = normalize_diseases(ctx, mentions)
         overrides += res['overrides']
         write_csv(ctx.out / 'disease_mentions_normalized.csv',
-                  attach(mentions, res, prof.column('disease', 'text'), DISEASE_COLS,
+                  attach(mentions, res, prof.column('disease', 'text'), prof.column('disease', 'group'), disease_cols(prof),
                          lambda r: res['tu'] if mention_source(prof, r) == 'tumor_origin' else res['dz']))
         labels = res['labels'].values()
         summary['disease'] = {'mentions': len(mentions), 'labels': len(res['labels']),

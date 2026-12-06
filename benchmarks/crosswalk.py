@@ -4,8 +4,11 @@ The pipeline outputs PubChem / RxNorm / ChEBI / HGNC IDs for drugs and MONDO / E
 labels use other vocabularies. Each ID space below turns one prediction into {gold-space ID: routes that produced it};
 a hit on any route counts, and the routes are reported per mention.
 
+  Both ID spaces first take MeSH IDs the pipeline gave itself (route 'direct': a MESH: ingredient or ontology ID, or
+  the mesh_id the pipeline adds to grounded compounds when the profile has the 'mesh' drug source).
   mesh_chemical (MeSH, as in CTD Chemicals)
-    pubchem   PubChem CID -> MeSH records linked to that compound (NCBI E-utilities, pccompound_mesh)
+    pubchem   PubChem CID -> MeSH records linked to that compound (NCBI E-utilities, pccompound_mesh), or the MeSH
+              records CTD lists with that CID
     name      registry name of the prediction (PubChem title, RxNorm name, registry label) = a CTD Chemicals name or
               synonym
     reverse   gold MeSH -> PubChem compounds (mesh_pccompound_noexp) -> parent CID = predicted CID; tried only for
@@ -63,11 +66,26 @@ def name_keys(name):
 
 
 def ctd_rows(name):
+    """Rows of a CTD vocabulary file as {field: value}, by the field names in its '# Fields:' header (CTD adds
+    columns between releases, so positions are not fixed)."""
+    fields = None
     with gzip.open(fetch(name), 'rt', encoding='utf-8') as f:
+        prev = ''
         for line in f:
-            if not line.startswith('#'):
-                row = line.rstrip('\n').split('\t')
-                yield row + [''] * (9 - len(row))
+            line = line.rstrip('\n')
+            if line.startswith('#'):
+                if prev.strip() == '# Fields:':
+                    fields = line[1:].strip().split('\t')
+                prev = line
+                continue
+            if fields is None:
+                raise ValueError(f'{name}: no "# Fields:" header')
+            row = line.split('\t')
+            yield dict(zip(fields, row + [''] * (len(fields) - len(row))))
+
+
+def synonyms(row, *fields):
+    return [n for f in fields for n in (row.get(f) or '').split('|') if n]
 
 
 def add(routes, ids, route):
@@ -195,15 +213,19 @@ class MeshChemical:
     def __init__(self, reg):
         self.reg = reg
         self.names = defaultdict(set)
+        self.by_cid = defaultdict(set)   # PubChem CID -> MeSH UIs, as CTD maps them
         cas = defaultdict(set)
         ids = set()
         for f in ctd_rows('CTD_chemicals.tsv.gz'):
-            ids.add(clean_id(f[1]))
-            if f[2]:
-                cas[f[2]].add(clean_id(f[1]))
-            for n in [f[0], *f[7].split('|')]:
+            ui = clean_id(f['ChemicalID'])
+            ids.add(ui)
+            if f.get('CasRN'):
+                cas[f['CasRN']].add(ui)
+            if (f.get('PubChemCID') or '').strip():
+                self.by_cid[f['PubChemCID'].strip().removeprefix('CID:')].add(ui)
+            for n in [f['ChemicalName'], *synonyms(f, 'Synonyms', 'MESHSynonyms', 'CTDCuratedSynonyms')]:
                 for k in name_keys(n):
-                    self.names[k].add(clean_id(f[1]))
+                    self.names[k].add(ui)
         self.retired = RetiredMesh(ids, self.names, cas)
 
     def prepare_gold(self, gold_ids):
@@ -221,8 +243,13 @@ class MeshChemical:
         per_ing = {}
         for iid, g in ings.items():
             routes = defaultdict(set)
+            if iid.startswith('MESH:'):
+                add(routes, [iid[5:]], 'direct')
+            if g.get('mesh_id'):
+                add(routes, [g['mesh_id']], 'direct')
             if g.get('pubchem_cid'):
                 add(routes, [ui_of[u] for u in cid_mesh.get(g['pubchem_cid'], []) if u in ui_of], 'pubchem')
+                add(routes, self.by_cid.get(str(g['pubchem_cid']), ()), 'pubchem')
             for n in {g.get('pubchem_title'), g.get('rxnorm_name'), g.get('registry_label')} - {None, ''}:
                 for k in name_keys(n):
                     add(routes, self.names.get(k, ()), 'name')
@@ -260,14 +287,14 @@ class Medic:
         self.doid = defaultdict(set)    # DOID:n -> MEDIC primary IDs
         self.names = defaultdict(set)
         for f in ctd_rows('CTD_diseases.tsv.gz'):
-            pid, alts = clean_id(f[1]), [a for a in f[2].split('|') if a]
+            pid, alts = clean_id(f['DiseaseID']), [a for a in f['AltDiseaseIDs'].split('|') if a]
             group = {pid} | {clean_id(a) for a in alts if a.startswith(('MESH:', 'OMIM:'))}
             for i in group:
                 self.equiv.setdefault(i, set()).update(group)
             for a in alts:
                 if a.startswith('DO:'):
                     self.doid[a[3:]].add(pid)
-            for n in [f[0], *f[7].split('|')]:
+            for n in [f['DiseaseName'], *synonyms(f, 'Synonyms')]:
                 for k in name_keys(n):
                     self.names[k].add(pid)
         self.retired = RetiredMesh(set(self.equiv), self.names)
@@ -356,8 +383,9 @@ class Medic:
 
     def translate(self, preds):
         terms = {i: p['pred_label'] for p in preds.values() for i in p['pred_ids']}
-        xrefs = {oid: self._xrefs(oid) for oid in terms}
-        oxo = {oid: self._oxo(oid) for oid in terms}
+        none = (set(), set(), set())
+        xrefs = {oid: self._xrefs(oid) if not oid.startswith('MESH:') else none for oid in terms}
+        oxo = {oid: self._oxo(oid) if not oid.startswith('MESH:') else none for oid in terms}
         cui_mg = self._medgen_by_cui({c for v in oxo.values() for c in v[2]})
         medgen = {oid: xrefs[oid][2] | self._medgen_search(oid) for oid in terms}
         umls_mg = {oid: {u for c in oxo[oid][2] for u in cui_mg.get(c, ())} for oid in terms}
@@ -367,6 +395,8 @@ class Medic:
         per_term = {}
         for oid, label in terms.items():
             routes = defaultdict(set)
+            if oid.startswith('MESH:'):
+                add(routes, [oid[5:]], 'direct')
             mesh_omim, doids, _ = xrefs[oid]
             add(routes, mesh_omim, 'xref')
             for d in doids:

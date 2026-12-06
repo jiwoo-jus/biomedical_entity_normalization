@@ -1,13 +1,24 @@
 # Benchmarks: name in, ID out, compared with gold
 
 This package scores the pipeline on public normalization corpora. Each annotated mention string is fed to the
-pipeline as a label, with the `literature` profile and no context, and the ID the pipeline returns is compared with
-the gold ID.
+pipeline as a label, with one of the `literature*` profiles, and the ID the pipeline returns is compared with the gold
+ID. Current dev results are in [RESULTS.md](RESULTS.md).
+
+```bash
+python -m benchmarks run --split dev --sample 150 --profile literature_mesh_context   # the best configuration so far
+```
 
 ```bash
 python -m benchmarks list                     # datasets
 python -m benchmarks run --split dev          # all datasets: prepare, run the pipeline, score
 python -m benchmarks run --datasets bc5cdr_chemical,ncbi_disease --split test --workdir benchmarks/runs/final
+```
+
+To see what the pipeline actually sent and received for a few mentions, with the reason for every decision made in
+code, see [WALKTHROUGH.md](WALKTHROUGH.md) or write one for any work folder:
+
+```bash
+python -m benchmarks walkthrough --workdir benchmarks/runs/dev --mentions <mention_id>,<mention_id>
 ```
 
 `run` is three steps, which can also be run one at a time:
@@ -20,6 +31,11 @@ python -m benchmarks score --workdir benchmarks/runs/dev
 
 - **Splits:** use `dev` while you change the pipeline and look at errors. Use `test` once, for the number you report.
   Tuning prompts or rules on test errors inflates the test score.
+- **Profiles:** `--profile` picks the pipeline profile (default `literature`, which grounds diseases to MONDO / HP /
+  EFO / GO). `literature_mesh` targets MeSH directly, which suits these MeSH-annotated corpora.
+  `literature_mesh_context` also gives GPT the sentence of each mention and decides per name and document; it scored
+  best on dev ([RESULTS.md](RESULTS.md)). Every work folder's input has a `sentence` column; only the context profile
+  shows it to GPT.
 - **Smoke test:** `--sample 8` keeps every mention of 8 random unique names per dataset.
 - **Abbreviations:** `--expand-abbreviations` replaces an abbreviation defined in the same abstract ("focal segmental
   glomerulosclerosis (FSGS)") by its long form, as BioSyn and SapBERT style evaluations do. They use the AB3P tool;
@@ -67,8 +83,9 @@ Every dataset has `train`, `dev` and `test` splits.
 
 | ID space | route | how |
 |---|---|---|
-| `mesh_chemical` | `pubchem` | PubChem CID → MeSH records linked to that compound (NCBI E-utilities `pccompound_mesh`) |
-| | `name` | PubChem title, RxNorm name or registry label = a CTD Chemicals name or synonym |
+| both | `direct` | MeSH IDs the pipeline gave itself: a `MESH:` ID, or the `mesh_id` of a grounded compound (profiles with the `mesh` drug source) |
+| `mesh_chemical` | `pubchem` | PubChem CID → MeSH records linked to that compound (NCBI E-utilities `pccompound_mesh`), or listed with that CID in CTD Chemicals |
+| | `name` | PubChem title, RxNorm name or registry label = a CTD Chemicals name, MeSH synonym or CTD-curated synonym |
 | | `reverse` | gold MeSH → linked PubChem compounds → parent CID = predicted CID (only for mentions not yet correct) |
 | `medic` | `xref` | MeSH / OMIM cross-references of the predicted MONDO / EFO / HP term (EBI OLS) |
 | | `doid` | DOID cross-reference of the term → MEDIC concepts listing that DOID |
@@ -90,9 +107,11 @@ example, supplementary concept `C471405` (sorafenib) became descriptor `D0000771
 mentions and under 1% of disease mentions. A gold ID that is missing from the current CTD vocabulary is looked up in
 the 2014, 2016 and 2022 MeSH releases (downloaded on first use, about 100 MB each). It is then carried to the current
 ID with the same name, synonym or CAS number, and both IDs count as gold. Without this step, correct predictions such
-as sorafenib, celecoxib and olanzapine were scored as wrong. MeSH and OMIM IDs that MEDIC
-treats as one concept are merged on both sides. Name matching uses only registry or ontology labels, never the
-standard name GPT proposed.
+as sorafenib, celecoxib and olanzapine were scored as wrong.
+
+MeSH and OMIM IDs that MEDIC treats as one concept are merged on both sides. Name matching uses only registry or
+ontology labels, never the standard name GPT proposed. CTD files are read by the field names in their header, because
+CTD adds columns between releases.
 
 ## Reading the results
 
@@ -114,8 +133,10 @@ The printed table reports the following:
 - **`acc*`:** the same, leaving out `no_crosswalk`. This is an upper bound.
 - **`F1~`:** F1 with the lenient routes added. The true score is between `F1` and `F1~` only roughly: check the
   `outcome_lenient` rows in `per_mention.csv` that differ from `outcome`.
-- **Unique-name accuracy:** each distinct (name, gold) pair counted once. The pipeline is context-free, so every
-  mention of the same name gets the same answer.
+- **Unique-name scores:** each distinct (name, gold) pair counted once, so a frequent name weighs as much as a rare
+  one. With a context profile, mentions of the same name can get different outcomes in different documents; each
+  outcome then counts with its share of the pair's mentions (3 of 41 correct counts as 0.07 correct).
+- **`F1~` in the table header and `pipeline_lenient` in `summary.json`** are the lenient scores described above.
 - **Reference systems:** BC5CDR ships the test-set output of tmChem and DNorm. They are scored the same way. They
   also do NER, so a gold mention they missed counts as not detected, and `accuracy on detected spans` is the fairer
   comparison.
@@ -124,8 +145,17 @@ The printed table reports the following:
 
 - **Domain:** PubMed abstracts, not organ-on-chip papers. Many chemicals are endogenous ("potassium", "dopamine"), and
   many disease mentions are adverse effects.
-- **Class mentions:** BC5CDR-chemical contains class mentions ("corticosteroids", "pyrazolones") whose gold ID is a
-  MeSH class. The pipeline maps agents to compounds, so these usually come out as `no_prediction`.
+- **Class mentions:** the chemical sets contain class mentions ("corticosteroids", "NSAIDs", "lipids") whose gold ID
+  is a MeSH class. Profiles with the `chemical_class` kind ground these to class concepts; without it they come out as
+  `no_prediction`.
+- **Mostly small molecules:** about 80–84% of chemical mentions are small molecules. Monoclonal antibodies do not
+  occur, and therapeutic proteins are rare; BioRED annotates proteins such as insulin as genes. Protein, antibody and
+  microbe grounding is therefore barely tested here.
+- **Corpus conventions:** BC5CDR annotates many disease mentions with their drug-induced MeSH concept ("dyskinesia" →
+  Dyskinesia, Drug-Induced; "toxicity" → Drug-Related Side Effects and Adverse Reactions). A pipeline that returns
+  the general concept is scored wrong there.
+- **Variance:** each name is decided once, so one changed GPT answer moves every mention of that name. Compare
+  configurations on the unique-name scores too.
 - **Granularity:** MEDIC (MeSH) and MONDO divide diseases differently. Some `wrong` and `no_crosswalk` outcomes are
   vocabulary mismatches rather than pipeline errors. Read `per_mention.csv` before concluding.
 - **Comparability:** published numbers such as SapBERT's are mention-level accuracy@1 with composite mentions split

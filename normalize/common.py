@@ -76,14 +76,20 @@ def dedupe(xs):
 
 
 class Groups:
-    """Unique labels (by trivial-variant key) with variants, counts, studies and up to 2 contexts."""
+    """Unique labels (by trivial-variant key) with variants, counts, studies and up to 2 contexts. With by_group, the
+    same label in different groups (documents, studies) is kept apart, so each gets its own decision and context."""
 
-    def __init__(self, prefix):
+    def __init__(self, prefix, by_group=False):
         self.prefix = prefix
+        self.by_group = by_group
         self.g = {}
 
-    def add(self, raw, study, context=None):
+    def _key(self, raw, group):
         k = pre_key(raw)
+        return f'{k} @{pre_key(group)}' if k and self.by_group else k
+
+    def add(self, raw, study, context=None):
+        k = self._key(raw, study)
         if not k:
             return None
         g = self.g.setdefault(k, {'variants': Counter(), 'studies': set(), 'n': 0, 'contexts': []})
@@ -102,8 +108,8 @@ class Groups:
                         'n_records': g['n'], 'n_studies': len(g['studies']), 'context': g['contexts']})
         return out
 
-    def key_of(self, raw):
-        k = pre_key(raw)
+    def key_of(self, raw, group=None):
+        k = self._key(raw, group)
         return item_id(self.prefix, k) if k else None
 
 

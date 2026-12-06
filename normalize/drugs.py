@@ -38,9 +38,20 @@ def drug_chem_candidates(reg, names):
     return out
 
 
-def drug_candidates(reg, comp, extra_names=()):
+# Kinds whose agents are often not single PubChem compounds; with the profile's 'mesh' drug source they always get MeSH
+# candidates, other kinds only when PubChem found nothing.
+MESH_KINDS = ('chemical_class', 'protein', 'peptide', 'antibody', 'vaccine', 'nucleic_acid', 'microbial_product',
+              'mixture_or_extract', 'other')
+
+
+def drug_candidates(reg, comp, extra_names=(), sources=()):
+    """Registry candidates for one agent. sources: extra sources from the profile ('mesh')."""
     kind, names = comp['kind'], dedupe([comp['standard_name'], *comp['search_names'], *extra_names])
     cands = {}
+    if kind == 'chemical_class':
+        for n in names[:3]:
+            for h in reg.ols_search(n, ['chebi'], rows=4):
+                cands.setdefault(h['id'], {'id': h['id'], 'source': 'ChEBI', 'label': h['label'], 'synonyms': h['synonyms'][:4]})
     if kind in ('small_molecule', 'peptide', 'microbial_product', 'mixture_or_extract', 'other'):
         cands.update(drug_chem_candidates(reg, names))
         if not cands and kind in ('small_molecule', 'peptide'):
@@ -69,7 +80,16 @@ def drug_candidates(reg, comp, extra_names=()):
         if t:
             cands[f'NCBITaxon:{t["taxid"]}'] = {'id': f'NCBITaxon:{t["taxid"]}', 'source': 'NCBI Taxonomy',
                                                  'label': f'{t["scientific_name"]} ({t["rank"]})'}
+    if 'mesh' in sources and (kind in MESH_KINDS or not any(c.startswith('CID:') for c in cands)):
+        for n in names[:3]:
+            for h in reg.ols_search(n, ['mesh'], rows=4):
+                cands.setdefault(h['id'], {'id': h['id'], 'source': 'MeSH', 'label': h['label'], 'synonyms': h['synonyms'][:4]})
     return cands
+
+
+def primary_mesh(uis):
+    """One MeSH UI from those linked to a compound: a descriptor if there is one."""
+    return next((u for u in uis if u.startswith('D')), uis[0] if uis else '')
 
 
 def drug_auto_accept(comp, cands):
@@ -182,11 +202,11 @@ def normalize_drugs(ctx, mentions):
     """mentions: rows of the drug input file, in file order; the profile names the label, group and context columns."""
     reg, llm, P, prof = ctx.reg, ctx.llm, ctx.prompts, ctx.profile
     text_col, group_col = prof.column('drug', 'text'), prof.column('drug', 'group')
-    groups = Groups('dr_')
+    groups = Groups('dr_', by_group=prof.grounding['group_by'] == 'label_and_group')
     for r in mentions:
         groups.add(r[text_col], r[group_col], prof.context('drug', r))
     items = groups.items()
-    comp_schema = obj(text=S(), kind=enum(V.DRUG_KINDS), standard_name=S(), form_qualifier=nullable(),
+    comp_schema = obj(text=S(), kind=enum(prof.vocab['drug_kinds']), standard_name=S(), form_qualifier=nullable(),
                       search_names=arr(S()), gene_symbol=nullable(), organism=nullable())
     schema = obj(key=S(), role=enum(V.DRUG_ROLES), relation=enum(V.DRUG_RELATIONS), components=arr(comp_schema), note=S())
 
@@ -223,7 +243,8 @@ def normalize_drugs(ctx, mentions):
     for e in comps.values():
         e['kind'] = e['kinds'].most_common(1)[0][0]
     print(f'Drugs: {len(comps)} unique components; retrieving registry candidates')
-    cands = dict(zip(comps, pmap(lambda c: drug_candidates(reg, c), comps.values())))
+    sources = prof.grounding['drug_sources']
+    cands = dict(zip(comps, pmap(lambda c: drug_candidates(reg, c, sources=sources), comps.values())))
     decision = {}
     for ck, c in comps.items():
         auto = drug_auto_accept(c, cands[ck])
@@ -242,14 +263,14 @@ def normalize_drugs(ctx, mentions):
     for ck, r in res.items():
         decision[ck] = {**r, 'method': 'gpt_choice_among_registry_candidates'}
     # Agentic retry: new search names for groundable kinds without a match.
-    groundable = {'small_molecule', 'peptide', 'microbial_product', 'antibody', 'protein'}
+    groundable = {'small_molecule', 'peptide', 'microbial_product', 'antibody', 'protein', 'chemical_class'}
     retry = [{'key': ck, 'texts': [t for t, _ in comps[ck]['texts'].most_common(2)],
               'kind': comps[ck]['kind'], 'standard_name': comps[ck]['standard_name'], 'failed_search_names': comps[ck]['search_names']}
              for ck in comps if comps[ck]['kind'] in groundable and not (decision.get(ck) or {}).get('chosen_id')]
     if retry:
         names = llm.run('drug_retry_names', V.PROMPT_VERSION, P.DRUG_RETRY, retry, RETRY_SCHEMA, batch_size=25)
         todo = []
-        found = pmap(lambda it: drug_candidates(reg, comps[it['key']], names[it['key']]['search_names']), retry)
+        found = pmap(lambda it: drug_candidates(reg, comps[it['key']], names[it['key']]['search_names'], sources), retry)
         for it, new in zip(retry, found):
             new = {k: v for k, v in new.items() if k not in cands[it['key']]} or {}
             if new:
@@ -266,6 +287,8 @@ def normalize_drugs(ctx, mentions):
         cid = (decision.get(ck) or {}).get('chosen_id') or ''
         if cid.startswith('CID:'):
             e = enrich_compound(reg, int(cid[4:]), [comps[ck]['standard_name'], *comps[ck]['search_names']])
+            if 'mesh' in sources:
+                e['mesh_id'] = primary_mesh(reg.pubchem_mesh(int(cid[4:])))
             return {**e, **atc_levels(reg, e['atc'])}
         if cid.startswith('RXCUI:'):
             return atc_levels(reg, [a['atc'] for a in reg.rxclass_atc(cid[6:])])
@@ -292,9 +315,8 @@ def normalize_drugs(ctx, mentions):
             ing_id = cid
             lab = cands[ck][cid]['label']
             name = c['standard_name'] if cid.startswith(('HGNC:', 'CHEBI:')) else lab.split(' (')[0]
-            info.update({'hgnc_id' if cid.startswith('HGNC:') else 'chebi_id' if cid.startswith('CHEBI:') else
-                         'ncbi_taxon' if cid.startswith('NCBITaxon:') else 'chembl_id': cid.split(':', 1)[1], 'registry_label': lab,
-                         **enriched[ck]})
+            field = {'HGNC': 'hgnc_id', 'CHEBI': 'chebi_id', 'NCBITaxon': 'ncbi_taxon', 'MESH': 'mesh_id'}.get(cid.split(':')[0], 'chembl_id')
+            info.update({field: cid.split(':', 1)[1], 'registry_label': lab, **enriched[ck]})
         elif c['kind'] == 'antibody' and c['standard_name'].lower().startswith('anti-') and c['gene_symbol'] \
                 and len(target := reg.hgnc(c['gene_symbol'])) == 1:
             # Unnamed research antibodies are grouped by their HGNC-verified target (anti-TfR variants -> anti-TFRC).
@@ -345,7 +367,8 @@ def normalize_drugs(ctx, mentions):
         ing_rows.append({k: g.get(k, '') for k in ['ingredient_id', 'name', 'kind', 'analysis_class', 'match', 'confidence', 'method',
                                                    'pubchem_cid', 'pubchem_title', 'inchikey', 'rxnorm_rxcui', 'rxnorm_name', 'chembl_id',
                                                    'max_phase', 'atc_codes', 'atc_l1', 'atc_l2', 'atc_l3', 'atc_l4', 'atc_l2_all', 'mechanisms',
-                                                   'hgnc_id', 'chebi_id', 'ncbi_taxon', 'registry_label', 'n_records']}
+                                                   'hgnc_id', 'chebi_id', 'ncbi_taxon', 'registry_label', 'n_records']
+                                + (['mesh_id'] if 'mesh' in sources else [])}
                         | {'source_texts': [t for t, _ in g['texts'].most_common(6)]})
     overrides += apply_label_overrides(cfg, 'drug', label_rows)
     write_csv(ctx.out / 'drug_label_crosswalk.csv', list(label_rows.values()))
@@ -366,12 +389,12 @@ def classify_ingredients(ctx, ingredients):
                   'mechanisms': g.get('mechanisms', []), 'max_phase': g.get('max_phase', ''), 'examples': [t for t, _ in g['texts'].most_common(2)]}
                  for i, g in ingredients.items()]
     cls = ctx.llm.run('drug_classify', V.PROMPT_VERSION, ctx.prompts.DRUG_CLASSIFY, cls_items,
-                      obj(key=S(), analysis_class=enum(V.DRUG_CLASSES)), batch_size=40)
+                      obj(key=S(), analysis_class=enum(ctx.profile.vocab['drug_classes'])), batch_size=40)
     for i, g in ingredients.items():
         g['analysis_class'] = cls[item_id('di_', i)]['analysis_class']
     for e in cfg.get('ingredient_class_overrides', []):
         hit = [g for g in ingredients.values() if pre_key(g['name']) == pre_key(e['name'])]
-        if e['analysis_class'] not in V.DRUG_CLASSES:
+        if e['analysis_class'] not in ctx.profile.vocab['drug_classes']:
             raise ValueError(f'unknown analysis class {e["analysis_class"]!r} for {e["name"]}')
         for g in hit:
             overrides.append({'entity': 'drug', 'label': g['name'], 'before': {'analysis_class': g['analysis_class']},

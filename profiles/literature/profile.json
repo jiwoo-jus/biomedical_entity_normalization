@@ -1,6 +1,6 @@
 {
   "name": "literature",
-  "description": "Chemical/drug and disease mentions from biomedical literature, e.g. the annotated mentions of benchmark corpora (benchmarks/). Identity grounding only; no corpus-specific corrections.",
+  "description": "Chemical/drug and disease mentions from biomedical literature, e.g. the annotated mentions of benchmark corpora (benchmarks/). Diseases are described with facets and grounded preferably to MONDO, HP, EFO or GO; drugs to PubChem, RxNorm, ChEBI and other registries, including class concepts. Identity grounding only.",
   "wording": {
     "drug_intro": "You normalize chemical, drug and other agent names mentioned in biomedical literature.\nFor each label identify the agent or agents it names and split it into its agents.",
     "drug_roles": "role:\n- treatment: the label names one or more chemical, drug or biological agents, whatever their part in the text (given, measured, endogenous or only mentioned).\n- control: the label names only a vehicle, placebo or no treatment.\n- not_an_intervention: the label names no agent at all.",
@@ -8,9 +8,55 @@
     "source": "biomedical literature"
   },
   "inputs": {
-    "drug": {"file": "drug_mentions.csv", "text": "text", "group": "doc_id", "context": []},
-    "disease": {"file": "disease_mentions.csv", "text": "text", "group": "doc_id", "context": []}
+    "drug": {
+      "file": "drug_mentions.csv",
+      "text": "text",
+      "group": "doc_id",
+      "context": []
+    },
+    "disease": {
+      "file": "disease_mentions.csv",
+      "text": "text",
+      "group": "doc_id",
+      "context": []
+    }
   },
-  "stages": {"drug_classes": false, "oncotree": false, "disease_family": false},
+  "vocabularies": {
+    "drug_kinds": [
+      "small_molecule",
+      "peptide",
+      "protein",
+      "antibody",
+      "nucleic_acid",
+      "cell_therapy",
+      "microorganism",
+      "virus",
+      "vaccine",
+      "microbial_product",
+      "mixture_or_extract",
+      "extracellular_vesicles",
+      "nanomaterial",
+      "physical_or_culture_condition",
+      "other",
+      "chemical_class"
+    ]
+  },
+  "grounding": {
+    "disease_scheme": "facets",
+    "disease_ontologies": [
+      "mondo",
+      "hp",
+      "efo",
+      "go"
+    ],
+    "reorder_by_kind": true,
+    "drug_sources": [],
+    "group_by": "label"
+  },
+  "stages": {
+    "drug_classes": false,
+    "oncotree": false,
+    "disease_family": false
+  },
   "overrides": null
 }

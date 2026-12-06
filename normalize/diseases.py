@@ -21,6 +21,7 @@ from . import prompts as V
 from .common import (ADJ_SCHEMA, RETRY_SCHEMA, Groups, apply_label_overrides, check_choice, dedupe, item_id, pmap, pre_key,
                      short, write_csv)
 from .entity_llm import S, arr, enum, nullable, obj
+from .profiles import ONTOLOGY_NAMES
 
 
 # ============================================================================= ONTOLOGY GROUNDING (shared)
@@ -138,6 +139,33 @@ def tumor_label(histology, primary_site):
     return f'{histology or "tumor"} (primary site: {primary_site or "not stated"})'
 
 
+# Facets scheme: the ontology that suits a kind is moved to the front of the profile's list (reorder_by_kind).
+KIND_FIRST = {'disease': ['mondo'], 'phenotype': ['hp'], 'process': ['go'], 'state': ['efo', 'go']}
+NO_FLAG_TYPES = ('not_a_condition', 'physiological_state', 'state')
+
+
+def ctype(p):
+    """The label's class: condition_type (organ-on-chip scheme) or kind (facets scheme)."""
+    return p['condition_type'] if 'condition_type' in p else p['kind']
+
+
+def neoplastic(p):
+    return p['neoplastic'] if 'neoplastic' in p else p['condition_type'] == 'cancer'
+
+
+def disease_ontologies(prof, p):
+    """Ontologies searched for one proposal, in order of preference."""
+    if 'condition_type' in p:
+        return DISEASE_ONTOLOGIES[p['condition_type']]
+    if p['kind'] == 'not_a_condition':
+        return []
+    base = list(prof.grounding['disease_ontologies'])
+    if prof.grounding['reorder_by_kind']:
+        first = [o for o in KIND_FIRST.get(p['kind'], []) if o in base]
+        base = first + [o for o in base if o not in first]
+    return base
+
+
 def mention_source(prof, r):
     """'disease_modeled' or 'tumor_origin' for one input row; rows without a source column are disease_modeled."""
     col = prof.column('disease', 'source')
@@ -150,27 +178,42 @@ def normalize_diseases(ctx, mentions):
     cancer)."""
     llm, P, prof = ctx.llm, ctx.prompts, ctx.profile
     text_col, group_col = prof.column('disease', 'text'), prof.column('disease', 'group')
-    dz, tu = Groups('ds_'), Groups('tu_')
+    by_group = prof.grounding['group_by'] == 'label_and_group'
+    dz, tu = Groups('ds_', by_group), Groups('tu_', by_group)
     for r in mentions:
         src = mention_source(prof, r)
         if src not in SOURCES:
             raise ValueError(f'unknown source {src!r} for label {r[text_col]!r}; use one of {SOURCES}')
         (tu if src == 'tumor_origin' else dz).add(r[text_col], r[group_col], prof.context('disease', r))
-    items = dz.items() + [{**it, 'source': 'tumor origin (histology and primary site); condition_type must be cancer'} for it in tu.items()]
-    schema = obj(key=S(), condition_type=enum(V.CONDITION_TYPES), standard_name=S(), search_names=arr(S()), qualifiers=arr(S()),
-                 inducing_agent=nullable(), affected_organ=nullable(), cancer_primary_site=nullable(), cancer_histology=nullable())
+    common = dict(standard_name=S(), search_names=arr(S()), qualifiers=arr(S()), inducing_agent=nullable(),
+                  affected_organ=nullable(), cancer_primary_site=nullable(), cancer_histology=nullable())
+    if prof.grounding['disease_scheme'] == 'facets':
+        tumor_note = 'tumor origin (histology and primary site); neoplastic must be true'
+        schema = obj(key=S(), kind=enum(V.DISEASE_KINDS), neoplastic=S('boolean'), etiology=enum(V.DISEASE_ETIOLOGIES, null=True),
+                     **common)
+        system = P.DISEASE_PROPOSE_FACETS
+        names = [ONTOLOGY_NAMES[o] for o in prof.grounding['disease_ontologies']]
+        sources = ', '.join(names[:-1]) + (' and ' if len(names) > 1 else '') + names[-1]
+        extra = ('- For an induced injury or toxicity, a disease or phenotype term for that injury is acceptable.\n'
+                 '- For tumor-origin items, choose the cancer concept for that histology at that primary site.')
+    else:
+        tumor_note = 'tumor origin (histology and primary site); condition_type must be cancer'
+        schema = obj(key=S(), condition_type=enum(V.CONDITION_TYPES), **common)
+        system = P.DISEASE_PROPOSE
+        sources = 'MONDO, EFO, HP and GO'
+        extra = ('- For induced injuries, an injury/toxicity phenotype term (EFO/HP) is acceptable when MONDO has none.\n'
+                 '- For tumor-origin items, choose the cancer concept for that histology at that primary site.')
+    items = dz.items() + [{**it, 'source': tumor_note} for it in tu.items()]
 
     def check(it, r):
-        if it['key'].startswith('tu_') and r['condition_type'] != 'cancer':
+        if it['key'].startswith('tu_') and not neoplastic(r):
             raise ValueError('tumor-origin items must be cancer')
 
     print(f'Diseases: {len(dz.g)} disease labels, {len(tu.g)} tumor-origin labels')
-    prop = llm.run('disease_propose', V.PROMPT_VERSION, P.DISEASE_PROPOSE, items, schema, batch_size=20, check=check)
+    prop = llm.run('disease_propose', V.PROMPT_VERSION, system, items, schema, batch_size=20, check=check)
     terms = {it['key']: {'label': it['label'], 'standard_name': prop[it['key']]['standard_name'], 'search_names': prop[it['key']]['search_names'],
-                         'context': it['context'][:1], 'ontologies': DISEASE_ONTOLOGIES[prop[it['key']]['condition_type']]} for it in items}
-    ground = ground_ontology(ctx, 'disease', terms, 'disease and condition labels', 'MONDO, EFO, HP and GO',
-                             extra='- For induced injuries, an injury/toxicity phenotype term (EFO/HP) is acceptable when MONDO has none.\n'
-                                   '- For tumor-origin items, choose the cancer concept for that histology at that primary site.')
+                         'context': it['context'][:1], 'ontologies': disease_ontologies(prof, prop[it['key']])} for it in items}
+    ground = ground_ontology(ctx, 'disease', terms, 'disease and condition labels', sources, extra=extra)
     # Optional stages: OncoTree code for every cancer item; family among ontology ancestors and disease areas.
     onc, onc_by_code = assign_oncotree(ctx, items, prop) if prof.stages['oncotree'] else ({}, {})
     hier_items, hier = disease_families(ctx, items, prop, ground) if prof.stages['disease_family'] else ([], {})
@@ -178,22 +221,24 @@ def normalize_diseases(ctx, mentions):
     for it in items:
         g, p = ground[it['key']], prop[it['key']]
         ck = g['id'] or 'none:' + pre_key(p['standard_name'])
-        h = hier.get(item_id('dh_', ck)) if p['condition_type'] != 'not_a_condition' else None
+        h = hier.get(item_id('dh_', ck)) if ctype(p) != 'not_a_condition' else None
         o = onc.get(it['key']) or {}
         ot = onc_by_code.get(o.get('chosen_id') or '', {})
         rows[it['key']] = {
             'label_key': it['key'], 'source': 'tumor_origin' if it['key'].startswith('tu_') else 'disease_modeled', 'label': it['label'],
             'other_variants': it['other_variants'], 'n_models': it['n_records'], 'n_studies': it['n_studies'],
-            'condition_type': p['condition_type'], 'standard_name': p['standard_name'], 'qualifiers': p['qualifiers'],
+            **({'condition_type': p['condition_type']} if 'condition_type' in p else
+               {'kind': p['kind'], 'neoplastic': p['neoplastic'], 'etiology': p['etiology'] or ''}),
+            'standard_name': p['standard_name'], 'qualifiers': p['qualifiers'],
             'inducing_agent': p['inducing_agent'], 'affected_organ': p['affected_organ'],
             'ontology_id': g['id'], 'ontology_label': g['label'], 'match': g['match'], 'confidence': g['confidence'], 'method': g['method'],
-            'disease_specific': g['label'] or p['standard_name'] if p['condition_type'] != 'not_a_condition' else '',
+            'disease_specific': g['label'] or p['standard_name'] if ctype(p) != 'not_a_condition' else '',
             'family_id': (h or {}).get('family_id', ''), 'disease_family': (h or {}).get('family_name', ''), 'areas': (h or {}).get('areas', []),
             'oncotree_code': o.get('chosen_id') or '', 'oncotree_name': ot.get('name', ''), 'oncotree_main_type': ot.get('mainType', ''),
             'oncotree_tissue': ot.get('tissue', ''), 'cancer_primary_site': p['cancer_primary_site'], 'cancer_histology': p['cancer_histology'],
             'candidates': g['candidates']}
-        if p['condition_type'] not in ('not_a_condition', 'physiological_state') and not g['id']:
-            ctx.flag('disease', it['key'], it['label'], 'no ontology match', f'{p["condition_type"]}; {p["standard_name"]}')
+        if ctype(p) not in NO_FLAG_TYPES and not g['id']:
+            ctx.flag('disease', it['key'], it['label'], 'no ontology match', f'{ctype(p)}; {p["standard_name"]}')
         elif g['confidence'] == 'low':
             ctx.flag('disease', it['key'], it['label'], 'low-confidence ontology match', f'{g["id"]} {g["label"]}')
     # disease_concepts.csv shows the model's family choices; reviewed merges and label fixes apply to the crosswalk only.
@@ -214,7 +259,7 @@ def assign_oncotree(ctx, items, prop):
     onc_items = []
     for it in items:
         p = prop[it['key']]
-        if p['condition_type'] == 'cancer':
+        if neoplastic(p):
             c = oncotree_candidates(tree, [p['standard_name'], p['cancer_histology'], p['cancer_primary_site'], it['label']])
             if c:
                 onc_items.append({'key': it['key'], 'label': it['label'], 'standard_name': p['standard_name'], 'primary_site': p['cancer_primary_site'],
@@ -236,11 +281,11 @@ def disease_families(ctx, items, prop, ground):
     concepts = {}
     for it in items:
         g, p = ground[it['key']], prop[it['key']]
-        if p['condition_type'] == 'not_a_condition':
+        if ctype(p) == 'not_a_condition':
             continue
         ck = g['id'] or 'none:' + pre_key(p['standard_name'])
         concepts.setdefault(ck, {'key': item_id('dh_', ck), 'id': g['id'] or 'none', 'label': g['label'] or p['standard_name'],
-                                 'condition_type': p['condition_type'], 'ancestors': ancestors_of(reg, g['id'])})
+                                 'condition_type': ctype(p), 'ancestors': ancestors_of(reg, g['id'])})
     corpus = sorted({c['label'] for c in concepts.values()})
     hier_items = list(concepts.values())
 
@@ -292,7 +337,7 @@ def family_merges(cfg, rows):
     applied = []
     for m in cfg.get('disease_family_merges', []):
         hit = [r for r in rows.values() if r['disease_family'] == m['from']
-               and (not m.get('condition_type') or r['condition_type'] == m['condition_type'])]
+               and (not m.get('condition_type') or r.get('condition_type') == m['condition_type'])]
         for r in hit:
             r['disease_family'] = m['to']
             r['override'] = m['reason']

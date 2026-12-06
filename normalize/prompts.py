@@ -3,16 +3,26 @@
 Identifiers always come from registries (ontology_clients.Registry); the prompts only parse labels, propose search
 names, choose among retrieved candidates, or place a grounded concept into a roll-up level.
 
-The templates carry <<slot>> markers for the wording that depends on where the labels come from; a profile
-(profiles/<name>/profile.json, "wording") fills them, and render_prompts() returns the finished prompts. The
-organ-on-chip profile fills them with the original organ-chip text, so its prompts are byte-identical to the ones the
-cached GPT answers in cache/llm were made with. Cached answers are keyed on the finished prompt text, so a profile with
-other wording gets its own answers. Bump PROMPT_VERSION when a template changes so cached answers are not reused.
+The templates carry <<slot>> markers for what depends on the profile (profiles/<name>/profile.json): the wording
+that says where the labels come from ("wording"), the controlled vocabularies ("vocabularies") and the disease
+ontologies ("grounding"). normalize/profiles.py fills them and render_prompts() returns the finished prompts. The
+organ-on-chip profile fills them with the original organ-chip text and lists, so its prompts are byte-identical to the
+ones the cached GPT answers in cache/llm were made with. Cached answers are keyed on the finished prompt text, so a
+profile with other wording gets its own answers. Bump PROMPT_VERSION when a template changes so cached answers are not
+reused.
+
+Disease labels are classified in one of two schemes (profile "grounding.disease_scheme"):
+  condition_type  one class per label (disease, cancer, induced_injury, pathological_process, physiological_state,
+                  not_a_condition) that also fixes the ontologies searched; kept for the organ-on-chip profile.
+  facets          independent attributes: kind (disease, phenotype, process, state, not_a_condition), neoplastic and
+                  etiology. Every label is searched in all of the profile's ontologies; kind only changes their order.
 """
 from types import SimpleNamespace
 
 PROMPT_VERSION = '2026-10-01.1'
-SLOTS = ('drug_intro', 'drug_roles', 'disease_intro', 'source')
+SLOTS = ('drug_intro', 'drug_roles', 'disease_intro', 'source',  # profile wording
+         'drug_kinds', 'drug_kind_notes', 'drug_adjudicate_notes', 'drug_classes', 'disease_areas',  # filled from the profile
+         'disease_sources', 'ontology_preference')
 
 COMMON_RULES = """General rules:
 - Work only from the label and the context given. Do not use outside facts about the specific paper.
@@ -21,9 +31,22 @@ COMMON_RULES = """General rules:
 - Return exactly one output item per input key, copying the key unchanged."""
 
 # ----------------------------------------------------------------------------- drugs
+# Default vocabularies; a profile can replace them ("vocabularies"). The organ-on-chip profile lists its own copies.
 DRUG_KINDS = ['small_molecule', 'peptide', 'protein', 'antibody', 'nucleic_acid', 'cell_therapy', 'microorganism', 'virus',
               'vaccine', 'microbial_product', 'mixture_or_extract', 'extracellular_vesicles', 'nanomaterial',
               'physical_or_culture_condition', 'other']
+# Kinds the drug step knows how to look up. chemical_class is a named group of compounds (diuretics, fatty acids);
+# it is grounded to class concepts (ChEBI, MeSH) instead of single compounds.
+SUPPORTED_DRUG_KINDS = DRUG_KINDS + ['chemical_class']
+DRUG_KIND_NOTES = {'chemical_class': ' Use chemical_class for a named class or group of compounds rather than one '
+                                     'compound (diuretics, NSAIDs, anthracyclines, fatty acids, lipids, estrogens).'}
+# Extra adjudication rules, added when the profile has the kind or source (empty for the organ-on-chip profile).
+DRUG_ADJUDICATE_NOTES = {
+    'chemical_class': '\n- For a chemical_class component, the right candidate is the class concept itself (a ChEBI or MeSH '
+                      'class such as "Diuretics"), not one member compound; match = exact when it names the same class.',
+    'mesh': '\n- MeSH candidates are acceptable for any agent; when a PubChem, HGNC or RxNorm candidate and a MeSH candidate '
+            'denote the same agent equally well, choose the PubChem, HGNC or RxNorm one.',
+    'chemical_class+mesh': '\n- For a chemical_class component, choose the MeSH class when a MeSH and a ChEBI class fit equally well.'}
 DRUG_ROLES = ['treatment', 'control', 'not_an_intervention']
 DRUG_RELATIONS = ['single', 'combination', 'sequential', 'alternatives', 'none']
 
@@ -37,7 +60,7 @@ DRUG_PROPOSE = f"""<<drug_intro>>
 relation: single | combination (applied together) | sequential (pretreatment then treatment) | alternatives (agents tested separately but listed together) | none (control / not an intervention).
 components (empty for control and not_an_intervention unless a real agent is named): one entry per agent with
 - text: the agent as written.
-- kind: one of {DRUG_KINDS}. Use microbial_product for LPS, poly(I:C), bacterial toxins; mixture_or_extract for plant extracts, serum, conditioned medium, smoke; physical_or_culture_condition for radiation, shear stress, stretch, hypoxia, high glucose, temperature.
+- kind: one of <<drug_kinds>>. Use microbial_product for LPS, poly(I:C), bacterial toxins; mixture_or_extract for plant extracts, serum, conditioned medium, smoke; physical_or_culture_condition for radiation, shear stress, stretch, hypoxia, high glucose, temperature.<<drug_kind_notes>>
 - standard_name: the preferred generic name. Drugs: US generic name (USAN/INN as used in RxNorm, e.g. "acetaminophen" not "paracetamol"), base compound without salt, hydrate or formulation words. Proteins: common protein name (e.g. "tumor necrosis factor"). Antibodies: INN if named (e.g. "bevacizumab"), otherwise "anti-<target> antibody". Microbes: scientific name.
 - form_qualifier: salt, hydrate, isomer, formulation or delivery form removed from the name (e.g. "hydrochloride", "liposomal"), else null.
 - search_names: 1-4 names for exact lookup in PubChem/RxNorm/ChEBI: the standard name first, then well-known synonyms or the research code; include the salt name if one was written.
@@ -57,7 +80,7 @@ Choose the single candidate that denotes the same agent, or null if none does.
 - Proteins (cytokines, growth factors, enzymes, protein hormones): choose the HGNC gene candidate; choose an RxNorm product
   only for a named approved biologic drug (alteplase, insulin glargine, a therapeutic antibody INN).
 - A different stereoisomer, a prodrug/metabolite, a related compound, or a whole class is NOT the same agent: choose null unless nothing else fits and the label itself is generic (then match = broader).
-- For mixtures, extracts and generic terms ("cytokine cocktail", "chemotherapy") choose null.
+- For mixtures, extracts and generic terms ("cytokine cocktail", "chemotherapy") choose null.<<drug_adjudicate_notes>>
 match: exact | salt_or_form | broader | none. confidence: high | medium | low.
 {COMMON_RULES}"""
 
@@ -88,7 +111,7 @@ Use the registry evidence given (ATC classes, ChEMBL mechanism, max clinical pha
   laboratory probes without clinical use (U0126, wortmannin) -> research tool compound.
 - Environmental or industrial chemicals, mycotoxins and venom/bacterial toxins -> toxin or environmental chemical.
 - LPS, poly(I:C), zymosan -> inflammatory or immune stimulus.
-Classes: {DRUG_CLASSES}
+Classes: <<drug_classes>>
 {COMMON_RULES}"""
 
 # ----------------------------------------------------------------------------- diseases
@@ -126,13 +149,45 @@ affected_organ: the organ affected (for injuries, processes and diseases), else 
 cancer_primary_site and cancer_histology: for cancer only (e.g. "breast", "carcinoma"); else null.
 {COMMON_RULES}"""
 
+DISEASE_KINDS = ['disease', 'phenotype', 'process', 'state', 'not_a_condition']
+DISEASE_ETIOLOGIES = ['induced', 'infectious', 'genetic', 'immune', 'other']
+
+DISEASE_PROPOSE_FACETS = f"""<<disease_intro>>
+Describe each label with the attributes below and propose standard names for lookup in <<disease_sources>>.
+kind:
+- disease: a named disease, disorder, syndrome or injury, including cancers, infections, poisonings and drug- or
+  toxin-induced injuries (drug-induced liver injury, nephrotoxicity, cardiomyopathy).
+- phenotype: a sign, symptom, clinical finding or abnormal measurement rather than a disease entity (fever,
+  hypotension, weight gain, eosinophilia, seizure, proteinuria).
+- process: a biological or pathological process (inflammation, fibrosis, apoptosis, oxidative stress, angiogenesis).
+  Organ-specific named conditions (liver fibrosis, pulmonary fibrosis) are diseases.
+- state: a physiological state (pregnancy, aging, development, healthy state).
+- not_a_condition: the label clearly names something else (an assay, a drug, a gene, a device).
+  An abbreviation you can read as a condition is not not_a_condition: give the kind of its most likely reading and put
+  the expansion first in search_names.
+neoplastic: true for any neoplasm (benign or malignant tumor, cancer, carcinoma, sarcoma, lymphoma, leukemia, adenoma),
+  else false.
+etiology: the cause the label or context states: induced (drug, toxin, radiation, physical or ischemic injury),
+  infectious, genetic, immune (autoimmune or allergic), other; null when not stated.
+standard_name: the most specific name an ontology would contain for what the label names, without free-text qualifiers
+  ("triple-negative breast carcinoma", "drug-induced liver injury", "male breast cancer"). Keep subtypes, sites,
+  inheritance and causes that are part of a concept name; do not generalize ("hereditary breast cancer" stays).
+  Metastatic cancers: name the primary cancer and put "metastatic" and the metastatic site in qualifiers.
+search_names: 1-4 names for exact ontology lookup (standard name first, then common synonyms, expanded abbreviations
+  and the label's own wording).
+qualifiers: stage, receptor status, resistance, metastatic status or severity words that are not part of standard_name.
+inducing_agent: the causative agent if stated in label or context; else null.
+affected_organ: the organ affected, else null.
+cancer_primary_site and cancer_histology: for neoplasms only (e.g. "breast", "carcinoma"); else null.
+{COMMON_RULES}"""
+
 ONTOLOGY_ADJUDICATE = f"""You verify ontology matches for {{what}} from <<source>>.
 For each item you get the label, its parsed standard name, context and candidate terms retrieved from {{sources}}.
 Choose the candidate that denotes the same concept, or null if none does.
 match: exact (same concept) | synonym (same concept, different wording) | broader (candidate is a parent concept; use
 only when no exact concept exists among candidates) | none.
 - Do not choose an in-situ, hereditary, susceptibility, stage-specific or anatomical-subsite concept for a general label.
-- Prefer MONDO terms for diseases, UBERON for anatomy, CL for cell types when equally good.
+- <<ontology_preference>>
 - The ontology may word the same concept differently (sepsis = 'infectious disease with sepsis'; hypertension =
   'hypertensive disorder'); such a candidate is a synonym match, not a reason to choose null.
 confidence: high | medium | low.
@@ -157,7 +212,7 @@ For each concept you get its ontology label, condition type and its ontology anc
    For concepts without an ontology id (id 'none'), family_id must be 'none' and family_name should reuse the
    name of a corpus concept when equivalent, else the concept name.
 2. family_name: the label of the chosen family (exactly the ancestor label when family_id is an ancestor).
-3. areas: 1 or 2 from {DISEASE_AREAS}. Use the organ system affected; cancers -> 'cancer' (+ organ area not needed);
+3. areas: 1 or 2 from <<disease_areas>>. Use the organ system affected; cancers -> 'cancer' (+ organ area not needed);
    infections -> 'infectious'; drug-induced injuries -> the injured organ's area.
 The full corpus concept list is given for consistency; equivalent concepts must get the same family.
 {COMMON_RULES}"""
@@ -174,15 +229,15 @@ is not a disease).
 
 
 
-TEMPLATES = ('DRUG_PROPOSE', 'DRUG_ADJUDICATE', 'DRUG_RETRY', 'DRUG_CLASSIFY', 'DISEASE_PROPOSE', 'ONTOLOGY_ADJUDICATE',
-             'ONTOLOGY_RETRY', 'DISEASE_HIERARCHY', 'DISEASE_FAMILY_CONSOLIDATE')
+TEMPLATES = ('DRUG_PROPOSE', 'DRUG_ADJUDICATE', 'DRUG_RETRY', 'DRUG_CLASSIFY', 'DISEASE_PROPOSE', 'DISEASE_PROPOSE_FACETS',
+             'ONTOLOGY_ADJUDICATE', 'ONTOLOGY_RETRY', 'DISEASE_HIERARCHY', 'DISEASE_FAMILY_CONSOLIDATE')
 
 
 def render_prompts(wording):
-    """The finished prompts for one profile's wording ({slot: text} for every name in SLOTS)."""
+    """The finished prompts for one profile ({slot: text} for every name in SLOTS; normalize/profiles.py builds it)."""
     missing = [k for k in SLOTS if not isinstance(wording.get(k), str)]
     if missing:
-        raise ValueError(f'profile wording is missing {missing}')
+        raise ValueError(f'prompt slots without a value: {missing}')
     out = {}
     for name in TEMPLATES:
         text = globals()[name]
